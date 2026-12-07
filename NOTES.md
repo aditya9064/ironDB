@@ -1,5 +1,14 @@
 # Notes
 
+## v0.8
+
+- Added 12. Crash (test) with two choices: 1 = crash now, 2 = crash halfway through saving.
+- The crash() function prints a message and calls exit(1) from <cstdlib>. exit() ends the program without running the rest of main, so the save at the end of main never happens and the log is not emptied.
+- saveTables got a new parameter, bool crashHalfway = false (a default value, so the old calls did not change). When it is true, it stops after writing half of the tables. out.flush() makes sure that half is really in the file before the crash.
+- Crash during save is blocked while a transaction is open, the same rule as 6. Save.
+- Tested: crash now in the middle of a transaction (log kept the committed row D and the unfinished row E), crash during save with two tables (irondb.db said 2 tables but only had 1, and the loader warned it was damaged), the blocked case, and an invalid crash type.
+- Problem found: after a crash during save, the table that was never written is gone. If you then exit, IronDB saves only the tables it could load, so the lost table is erased for good. The log cannot bring it back, because it only has changes since the last save, not whole tables.
+
 ## v0.7
 
 - Added a write-ahead log (WAL): new WriteAheadLog class in WriteAheadLog.h / WriteAheadLog.cpp, and menu option 11. Show Log.
