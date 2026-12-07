@@ -1,12 +1,13 @@
 /** Course: CSC2210
 Instructor: Dr. Ukegbu 
 Last Modifier: Liam Salas 
-Last Modified: 2026-10-18
+Last Modified: 2026-12-06
 **/
 
 #ifndef TABLE_H
 #define TABLE_H
 
+#include <fstream>
 #include <string>
 #include "Column.h"
 
@@ -24,6 +25,7 @@ public:
     void insertRow(const std::string* rowValues);
     bool updateRow(int row, const std::string* rowValues);
     void print() const;
+    void save(std::ofstream& out) const;
 
 private:
     std::string name;
