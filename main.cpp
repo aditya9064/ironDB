@@ -10,10 +10,12 @@ Last Modified: 2026-12-06
 #include <string>
 #include "Table.h"
 #include "Transaction.h"
+#include "WriteAheadLog.h"
 using namespace std;
 
 const int MAX_TABLES{10};
 const string DATA_FILE{"irondb.db"};
+const string LOG_FILE{"irondb.wal"};
 
 // Keeps asking until the user enters a number. Returns false if input ends.
 bool readInt(int& value) {
@@ -60,7 +62,9 @@ string* askForRow(Table* table) {
 }
 
 // Saves every table to DATA_FILE. The first line is the number of tables.
-void saveTables(Table* tables[], int count) {
+// Once the save works, the log is emptied because the data file now has
+// every change in it. If the save fails, the log is kept.
+void saveTables(Table* tables[], int count, WriteAheadLog& log) {
     ofstream out(DATA_FILE);
     if (!out) {
         cout << "Could not save to " << DATA_FILE << ".\n";
@@ -71,7 +75,26 @@ void saveTables(Table* tables[], int count) {
         tables[i]->save(out);
     }
     out.close();
+    if (!out) {
+        cout << "Something went wrong while saving. The log was kept.\n";
+        return;
+    }
+    log.clear();
     cout << "Saved " << count << " table(s) to " << DATA_FILE << ".\n";
+}
+
+// A change made outside a transaction counts as its own small transaction,
+// so it gets a BEGIN before it and a COMMIT after it in the log.
+void startChange(WriteAheadLog& log, const Transaction& transaction) {
+    if (!transaction.isActive()) {
+        log.logBegin();
+    }
+}
+
+void finishChange(WriteAheadLog& log, const Transaction& transaction) {
+    if (!transaction.isActive()) {
+        log.logCommit();
+    }
 }
 
 // Reads one table from the file. Returns nullptr if the file is broken.
@@ -139,13 +162,21 @@ int main() {
         cout << "Loaded " << tableCount << " table(s) from " << DATA_FILE << ".\n";
     }
 
+    WriteAheadLog log(LOG_FILE);
+    int leftover{log.open()};
+    if (leftover > 0) {
+        cout << "Warning: IronDB did not exit cleanly last time. The log had " << leftover
+             << " entries that were never saved.\n";
+        cout << "They were moved to " << LOG_FILE << ".old so they are not lost.\n";
+    }
+
     Transaction transaction;
 
     // Keep showing the menu until the user picks 0.
     int choice{-1};
     while (choice != 0) {
         cout << "\n====================\n";
-        cout << "    IRONDB v0.6\n";
+        cout << "    IRONDB v0.7\n";
         cout << "====================\n";
         if (transaction.isActive()) {
             cout << "[Transaction open: " << transaction.getChangeCount() << " change(s) not committed]\n";
@@ -160,6 +191,7 @@ int main() {
         cout << "8. Begin Transaction\n";
         cout << "9. Commit\n";
         cout << "10. Rollback\n";
+        cout << "11. Show Log\n";
         cout << "0. Exit" << endl; // force buffer flush
 
         cout << "Enter your choice: ";
@@ -193,12 +225,16 @@ int main() {
                     cout << "Column " << i + 1 << " name: ";
                     cin >> columnNames[i];
                 }
+                // Write to the log first, then make the change.
+                startChange(log, transaction);
+                log.logCreate(name, columnNames, numColumns);
                 tables[tableCount] = new Table(name, columnNames, numColumns);
                 tableCount++;
                 delete[] columnNames;
                 if (transaction.isActive()) {
                     transaction.recordCreate(tables[tableCount - 1]);
                 }
+                finishChange(log, transaction);
                 cout << "Created table " << name << ".\n";
                 break;
             }
@@ -209,11 +245,14 @@ int main() {
                     break;
                 }
                 string* values{askForRow(table)};
+                startChange(log, transaction);
+                log.logInsert(table, values);
                 table->insertRow(values);
                 delete[] values;
                 if (transaction.isActive()) {
                     transaction.recordInsert(table);
                 }
+                finishChange(log, transaction);
                 cout << "Row added.\n";
                 break;
             }
@@ -248,11 +287,14 @@ int main() {
                     break;
                 }
                 string* values{askForRow(table)};
+                startChange(log, transaction);
+                log.logUpdate(table, row, values);
                 if (transaction.isActive()) {
                     transaction.recordUpdate(table, row); // Remember the old row first.
                 }
                 table->updateRow(row, values);
                 delete[] values;
+                finishChange(log, transaction);
                 cout << "Row updated.\n";
                 break;
             }
@@ -263,7 +305,7 @@ int main() {
                     cout << "A transaction is open. Commit (9) or roll back (10) first.\n";
                     break;
                 }
-                saveTables(tables, tableCount);
+                saveTables(tables, tableCount, log);
                 break;
 
             case 7: {
@@ -281,10 +323,13 @@ int main() {
                     cout << "Invalid row.\n";
                     break;
                 }
+                startChange(log, transaction);
+                log.logDelete(table, row);
                 if (transaction.isActive()) {
                     transaction.recordDelete(table, row); // Remember the row before it is gone.
                 }
                 table->deleteRow(row);
+                finishChange(log, transaction);
                 cout << "Row " << row << " deleted. Rows after it moved up one spot.\n";
                 break;
             }
@@ -294,6 +339,7 @@ int main() {
                     cout << "A transaction is already open.\n";
                     break;
                 }
+                log.logBegin();
                 transaction.begin();
                 cout << "Transaction started. Changes can be undone until you commit.\n";
                 break;
@@ -304,8 +350,9 @@ int main() {
                     break;
                 }
                 cout << "Committed " << transaction.getChangeCount() << " change(s).\n";
+                log.logCommit(); // Once COMMIT is in the log, the changes count.
                 transaction.commit();
-                saveTables(tables, tableCount); // A commit is written to the file right away.
+                saveTables(tables, tableCount, log); // A commit is written to the file right away.
                 break;
 
             case 10:
@@ -314,7 +361,12 @@ int main() {
                     break;
                 }
                 cout << "Rolled back " << transaction.getChangeCount() << " change(s).\n";
+                log.logRollback();
                 transaction.rollback(tables, tableCount);
+                break;
+
+            case 11:
+                log.print();
                 break;
 
             case 0:
@@ -331,11 +383,12 @@ int main() {
     if (transaction.isActive()) {
         cout << "Transaction was not committed. Rolling back "
              << transaction.getChangeCount() << " change(s).\n";
+        log.logRollback();
         transaction.rollback(tables, tableCount);
     }
 
-    // Save before quitting so nothing is lost.
-    saveTables(tables, tableCount);
+    // Save before quitting so nothing is lost. This also empties the log.
+    saveTables(tables, tableCount, log);
 
     for (int i = 0; i < tableCount; i++) {
         delete tables[i];
