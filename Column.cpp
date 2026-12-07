@@ -1,7 +1,7 @@
 /** Course: CSC2210
 Instructor: Dr. Ukegbu 
 Last Modifier: Liam Salas 
-Last Modified: 2026-10-18
+Last Modified: 2026-12-06
 **/
 
 #include "Column.h"
@@ -34,6 +34,19 @@ bool Column::setValue(int index, const string& value) {
         return false;
     }
     values[index] = value;
+    return true;
+}
+
+// Removes the value at index and moves every value after it down one spot.
+bool Column::removeValue(int index) {
+    if (index < 0 || index >= size) {
+        return false;
+    }
+    for (int i = index; i < size - 1; i++) {
+        values[i] = values[i + 1];
+    }
+    values[size - 1] = ""; // Clear the old last spot.
+    size--;
     return true;
 }
 

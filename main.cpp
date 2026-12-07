@@ -142,7 +142,7 @@ int main() {
     int choice{-1};
     while (choice != 0) {
         cout << "\n====================\n";
-        cout << "    IRONDB v0.4\n";
+        cout << "    IRONDB v0.5\n";
         cout << "====================\n";
         cout << "1. Create Table\n";
         cout << "2. Insert Row\n";
@@ -150,6 +150,7 @@ int main() {
         cout << "4. List Tables\n";
         cout << "5. Update Row\n";
         cout << "6. Save\n";
+        cout << "7. Delete Row\n";
         cout << "0. Exit" << endl; // force buffer flush
 
         cout << "Enter your choice: ";
@@ -241,6 +242,25 @@ int main() {
             case 6:
                 saveTables(tables, tableCount);
                 break;
+
+            case 7: {
+                Table* table{askForTable(tables, tableCount)};
+                if (table == nullptr) {
+                    break;
+                }
+                if (table->getRowCount() == 0) {
+                    cout << "This table has no rows to delete.\n";
+                    break;
+                }
+                int row{0};
+                cout << "Row number to delete: ";
+                if (!readInt(row) || !table->deleteRow(row)) {
+                    cout << "Invalid row.\n";
+                    break;
+                }
+                cout << "Row " << row << " deleted. Rows after it moved up one spot.\n";
+                break;
+            }
 
             case 0:
                 cout << "Exiting IronDB.\n";
