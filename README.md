@@ -2,6 +2,10 @@
 
 A small database project I'm building in C++ to learn how databases work.
 
+## v0.5
+
+You can now delete a row (7. Delete Row). The value at that row is removed from every column, and the rows after it move up one spot so all columns stay the same length.
+
 ## v0.4
 
 Tables are now saved to `irondb.db`. IronDB loads that file when it starts and saves when you exit (or pick 6. Save), so your tables, columns, and rows come back after a restart.
@@ -20,4 +24,4 @@ cmake --build build
 ./build/IronDB
 ```
 
-Next up: delete rows.
+Next up: transactions (BEGIN, COMMIT, ROLLBACK).

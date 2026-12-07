@@ -1,5 +1,14 @@
 # Notes
 
+## v0.5
+
+- Added Delete Row as menu option 7.
+- Column::removeValue takes out one value and moves every value after it down one spot, then shrinks the size by one.
+- Table::deleteRow calls removeValue on every column so the columns stay lined up, then lowers rowCount.
+- Rows are numbered by position, so after a delete the rows below it get new numbers (row 2 becomes row 1, and so on).
+- The array keeps its capacity after a delete. It only grows, it never shrinks.
+- Tested: deleted the first, middle and last rows, deleted the only row, tried bad row numbers, and checked that deletes are saved and loaded correctly.
+
 ## v0.4
 
 - Added save/load. Tables go to irondb.db in the folder you run IronDB from.

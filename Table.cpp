@@ -58,6 +58,18 @@ bool Table::updateRow(int row, const string* rowValues) {
     return true;
 }
 
+bool Table::deleteRow(int row) {
+    if (row < 0 || row >= rowCount) {
+        return false;
+    }
+    // Remove the value from every column so they all stay the same length.
+    for (int i = 0; i < columnCount; i++) {
+        columns[i].removeValue(row);
+    }
+    rowCount--;
+    return true;
+}
+
 void Table::print() const {
     cout << "Table: " << name << "\n";
     cout << "row";

@@ -1,7 +1,7 @@
 /** Course: CSC2210
 Instructor: Dr. Ukegbu 
 Last Modifier: Liam Salas 
-Last Modified: 2026-10-18
+Last Modified: 2026-12-06
 **/
 
 #ifndef COLUMN_H
@@ -21,6 +21,7 @@ public:
     std::string getName() const;
     void addValue(const std::string& value);
     bool setValue(int index, const std::string& value);
+    bool removeValue(int index);
     std::string getValue(int index) const;
     int getSize() const;
 
