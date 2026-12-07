@@ -4,6 +4,7 @@ Last Modifier: Liam Salas, Aditya Miriyala
 Last Modified: 2026-12-06
 **/
 
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -61,10 +62,21 @@ string* askForRow(Table* table) {
     return values;
 }
 
+// Stops the program right away, like pulling the plug. exit() ends the
+// program without running the rest of main, so nothing gets saved and
+// the log is not emptied.
+void crash(const string& message) {
+    cout << "\n*** CRASH! " << message << " ***\n";
+    cout << "Start IronDB again to see what was left behind." << endl;
+    exit(1);
+}
+
 // Saves every table to DATA_FILE. The first line is the number of tables.
 // Once the save works, the log is emptied because the data file now has
 // every change in it. If the save fails, the log is kept.
-void saveTables(Table* tables[], int count, WriteAheadLog& log) {
+// If crashHalfway is true, the program crashes after writing only half of
+// the tables, so the data file is left half written (used by the CRASH command).
+void saveTables(Table* tables[], int count, WriteAheadLog& log, bool crashHalfway = false) {
     ofstream out(DATA_FILE);
     if (!out) {
         cout << "Could not save to " << DATA_FILE << ".\n";
@@ -72,7 +84,16 @@ void saveTables(Table* tables[], int count, WriteAheadLog& log) {
     }
     out << count << endl;
     for (int i = 0; i < count; i++) {
+        if (crashHalfway && i == count / 2) {
+            out.flush(); // Make sure the half that was written is really in the file.
+            crash("IronDB stopped halfway through saving.");
+        }
         tables[i]->save(out);
+    }
+    if (crashHalfway) {
+        // Only reached when there are no tables to write.
+        out.flush();
+        crash("IronDB stopped halfway through saving.");
     }
     out.close();
     if (!out) {
@@ -176,7 +197,7 @@ int main() {
     int choice{-1};
     while (choice != 0) {
         cout << "\n====================\n";
-        cout << "    IRONDB v0.7\n";
+        cout << "    IRONDB v0.8\n";
         cout << "====================\n";
         if (transaction.isActive()) {
             cout << "[Transaction open: " << transaction.getChangeCount() << " change(s) not committed]\n";
@@ -192,6 +213,7 @@ int main() {
         cout << "9. Commit\n";
         cout << "10. Rollback\n";
         cout << "11. Show Log\n";
+        cout << "12. Crash (test)\n";
         cout << "0. Exit" << endl; // force buffer flush
 
         cout << "Enter your choice: ";
@@ -368,6 +390,30 @@ int main() {
             case 11:
                 log.print();
                 break;
+
+            case 12: {
+                // Used to test what IronDB leaves behind after a crash.
+                cout << "1. Crash now (nothing is saved)\n";
+                cout << "2. Crash in the middle of saving\n";
+                cout << "Pick a crash: ";
+                int crashType{0};
+                if (!readInt(crashType)) {
+                    break;
+                }
+                if (crashType == 1) {
+                    crash("IronDB stopped without saving.");
+                } else if (crashType == 2) {
+                    // Same rule as Save: never write changes that are not committed.
+                    if (transaction.isActive()) {
+                        cout << "A transaction is open. Commit (9) or roll back (10) first.\n";
+                        break;
+                    }
+                    saveTables(tables, tableCount, log, true);
+                } else {
+                    cout << "Invalid crash type.\n";
+                }
+                break;
+            }
 
             case 0:
                 cout << "Exiting IronDB.\n";

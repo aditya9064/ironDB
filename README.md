@@ -2,6 +2,10 @@
 
 A small database project I'm building in C++ to learn how databases work.
 
+## v0.8
+
+You can now crash IronDB on purpose to test it: pick 12. Crash (test). Choice 1 stops IronDB right away without saving, like pulling the plug. Choice 2 stops it halfway through saving, so `irondb.db` is left half written. Start IronDB again to see what was left behind in the log and the data file.
+
 ## v0.7
 
 IronDB now keeps a write-ahead log in `irondb.wal`. Every change is written to the log *before* it is made to the tables, so if IronDB crashes, the log still shows what happened since the last save. Pick 11. Show Log to see it. Saving empties the log, because the data file then has every change in it. If IronDB finds leftover log entries when it starts, it means the last run crashed, and those entries are moved to `irondb.wal.old` instead of being lost.
@@ -32,4 +36,4 @@ cmake --build build
 ./build/IronDB
 ```
 
-Next up: a CRASH command that stops IronDB on purpose in the middle of its work, to test the log.
+Next up: automatic recovery, so IronDB uses the log to fix itself after a crash.
