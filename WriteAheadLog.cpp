@@ -1,13 +1,46 @@
 /** Course: CSC2210
 Instructor: Dr. Ukegbu
 Last Modifier: Liam Salas
-Last Modified: 2026-12-06
+Last Modified: 2026-12-07
 **/
 
 #include "WriteAheadLog.h"
 #include <cstdio>
 #include <iostream>
+#include <sstream>
 using namespace std;
+
+// Returns the kind of entry (BEGIN, INSERT, ...), the word after the number.
+string entryType(const string& entry) {
+    stringstream line(entry);
+    int number{0};
+    string type;
+    line >> number >> type;
+    return type;
+}
+
+Table* findTableByName(Table* tables[], int tableCount, const string& name) {
+    for (int i = 0; i < tableCount; i++) {
+        if (tables[i]->getName() == name) {
+            return tables[i];
+        }
+    }
+    return nullptr;
+}
+
+// Reads one value per column from the rest of the entry.
+// Returns nullptr if the entry is missing values.
+string* readValues(stringstream& line, int numColumns) {
+    string* values{new string[numColumns]};
+    for (int i = 0; i < numColumns; i++) {
+        line >> values[i];
+    }
+    if (!line) {
+        delete[] values;
+        return nullptr;
+    }
+    return values;
+}
 
 WriteAheadLog::WriteAheadLog(const string& logFileName) {
     fileName = logFileName;
@@ -17,6 +50,142 @@ WriteAheadLog::~WriteAheadLog() {
     if (out.is_open()) {
         out.close();
     }
+}
+
+// The log is read twice: once to count the entries, and once to put them in
+// an array. Then the array is walked from top to bottom. A transaction's
+// changes are only made when its COMMIT is reached.
+int WriteAheadLog::recover(Table* tables[], int& tableCount, int maxTables) {
+    int numEntries{0};
+    string line;
+    ifstream in(fileName);
+    while (getline(in, line)) {
+        if (!line.empty()) {
+            numEntries++;
+        }
+    }
+    in.close();
+    if (numEntries == 0) {
+        return 0; // Last run exited cleanly. Nothing to recover.
+    }
+
+    string* entries{new string[numEntries]};
+    int index{0};
+    in.open(fileName);
+    while (index < numEntries && getline(in, line)) {
+        if (!line.empty()) {
+            entries[index] = line;
+            index++;
+        }
+    }
+    in.close();
+
+    cout << "Recovering: IronDB did not exit cleanly. The log has " << numEntries << " entries.\n";
+    int start{-1}; // Where the open transaction's BEGIN is, or -1 if none is open.
+    int redone{0};
+    int changes{0};
+    int thrownAway{0};
+    int rolledBack{0};
+    for (int i = 0; i < numEntries; i++) {
+        string type{entryType(entries[i])};
+        if (type == "BEGIN") {
+            if (start != -1) {
+                thrownAway++; // The one before never finished.
+            }
+            start = i;
+        } else if (type == "COMMIT" && start != -1) {
+            // This transaction finished, so redo every change in it.
+            for (int j = start + 1; j < i; j++) {
+                if (redo(entries[j], tables, tableCount, maxTables)) {
+                    changes++;
+                } else {
+                    cout << "  Skipped an entry that did not make sense: " << entries[j] << "\n";
+                }
+            }
+            redone++;
+            start = -1;
+        } else if (type == "ROLLBACK" && start != -1) {
+            rolledBack++; // It was undone on purpose, so there is nothing to redo.
+            start = -1;
+        }
+    }
+    if (start != -1) {
+        thrownAway++; // The last transaction never reached COMMIT.
+    }
+    delete[] entries;
+
+    cout << "  Redid " << redone << " committed transaction(s) (" << changes << " change(s)).\n";
+    cout << "  Threw away " << thrownAway << " unfinished transaction(s).\n";
+    if (rolledBack > 0) {
+        cout << "  Skipped " << rolledBack << " rolled back transaction(s).\n";
+    }
+    return numEntries;
+}
+
+// Makes one logged change to the tables, the same way the menu would.
+// Returns false if the entry does not make sense (for example, a half-written line).
+bool WriteAheadLog::redo(const string& entry, Table* tables[], int& tableCount, int maxTables) {
+    stringstream line(entry);
+    int number{0};
+    string type;
+    string tableName;
+    line >> number >> type >> tableName;
+    if (!line) {
+        return false;
+    }
+
+    if (type == "CREATE") {
+        int numColumns{0};
+        line >> numColumns;
+        if (!line || numColumns < 1 || tableCount == maxTables
+            || findTableByName(tables, tableCount, tableName) != nullptr) {
+            return false;
+        }
+        string* columnNames{readValues(line, numColumns)};
+        if (columnNames == nullptr) {
+            return false;
+        }
+        tables[tableCount] = new Table(tableName, columnNames, numColumns);
+        tableCount++;
+        delete[] columnNames;
+        return true;
+    }
+
+    Table* table{findTableByName(tables, tableCount, tableName)};
+    if (table == nullptr) {
+        return false;
+    }
+
+    if (type == "INSERT") {
+        string* values{readValues(line, table->getColumnCount())};
+        if (values == nullptr) {
+            return false;
+        }
+        table->insertRow(values);
+        delete[] values;
+        return true;
+    }
+
+    // UPDATE and DELETE both start with a row number.
+    int row{-1};
+    line >> row;
+    if (!line || row < 0 || row >= table->getRowCount()) {
+        return false;
+    }
+    if (type == "UPDATE") {
+        string* values{readValues(line, table->getColumnCount())};
+        if (values == nullptr) {
+            return false;
+        }
+        table->updateRow(row, values);
+        delete[] values;
+        return true;
+    }
+    if (type == "DELETE") {
+        table->deleteRow(row);
+        return true;
+    }
+    return false;
 }
 
 // If the log still has entries, IronDB did not exit cleanly last time.

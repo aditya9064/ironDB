@@ -8,3 +8,4 @@
 /cmake-build-*/
 /irondb.wal
 /irondb.wal.old
+/irondb.db.bak

@@ -1,5 +1,19 @@
 # Notes
 
+## v0.9
+
+- Added automatic crash recovery: WriteAheadLog::recover() runs when IronDB starts, before the log is opened.
+- recover() reads the log twice: once to count the entries, once to put them in a string array. Then it walks the array from top to bottom.
+- A transaction's changes are only redone when its COMMIT is reached. A BEGIN with no COMMIT after it never finished, so it is thrown away. A ROLLBACK means it was undone on purpose, so it is skipped.
+- WriteAheadLog::redo() makes one logged change, the same way the menu does. It splits the line into words with stringstream (from <sstream>). If a line does not make sense (for example, a half-written last line), it is skipped with a message instead of crashing.
+- Backup: after every save that finishes, irondb.db is copied to irondb.db.bak (copyFile, line by line). So the backup is always the last complete save, and the log has every change made since then.
+- loadTables now takes a file name and sets a damaged flag. A file that is empty or ends early is damaged.
+- On startup, if irondb.db is damaged, the half that loaded is deleted and the backup is loaded instead. If there is no backup (the very first save crashed), IronDB starts empty, because then the log has every change from the start.
+- After recovery, IronDB saves right away, so the data file is complete and the log starts empty. The old log is still kept in irondb.wal.old.
+- This fixes the v0.8 problem: after a crash during save, the lost Classes table now comes back from the backup.
+- Tested: crash now (committed D and an update redone, unfinished E thrown away, rolled back X skipped), crash during save (Classes restored and F and a delete redone), clean restart (no recovery messages), first save crashing with no backup, CREATE inside a committed transaction, and a half-written last log line plus an empty data file.
+- Known limitation: if IronDB crashes after a save finishes but before the log is emptied, the next start redoes those changes a second time. The time between those two steps is very short. Checkpoints (a later version) can fix this.
+
 ## v0.8
 
 - Added 12. Crash (test) with two choices: 1 = crash now, 2 = crash halfway through saving.
