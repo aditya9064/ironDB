@@ -1,5 +1,19 @@
 # Notes
 
+## v0.6
+
+- Added transactions: 8. Begin Transaction, 9. Commit, 10. Rollback.
+- New Transaction class (Transaction.h / Transaction.cpp) keeps an undo log: a growing array of Change entries.
+- Each Change remembers the type (create table, insert, update, delete), the table, the row, and a copy of the old row for updates and deletes.
+- Rollback goes through the log backwards. Going newest to oldest puts the data back exactly how it was before each change.
+- Undo rules: insert -> delete that row, update -> put the old values back, delete -> put the row back at the same spot, create table -> delete the table.
+- Added Column::insertValueAt and Table::insertRowAt (the opposite of delete) so a deleted row can be put back. Added Table::copyRow to save a row before it changes.
+- Commit saves to irondb.db right away. Save (6) is blocked while a transaction is open so half-done work is never written.
+- If you exit with an open transaction, the changes are rolled back first because they were never committed.
+- The Change struct holds a pointer to a saved row, so Transaction::clear deletes those arrays. Copying Transaction is turned off like Table and Column.
+- Terminal build now needs Transaction.cpp too: "clang++ -std=c++20 main.cpp Table.cpp Column.cpp Transaction.cpp -o build/IronDB"
+- Tested: rollback of every change type, mixed changes in one transaction, commit then reopen, exit without commit, and blocked actions (save during a transaction, begin twice, commit/rollback with nothing open).
+
 ## v0.5
 
 - Added Delete Row as menu option 7.

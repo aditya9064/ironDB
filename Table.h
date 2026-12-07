@@ -25,6 +25,8 @@ public:
     void insertRow(const std::string* rowValues);
     bool updateRow(int row, const std::string* rowValues);
     bool deleteRow(int row);
+    bool insertRowAt(int row, const std::string* rowValues);
+    std::string* copyRow(int row) const;
     void print() const;
     void save(std::ofstream& out) const;
 

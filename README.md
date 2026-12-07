@@ -2,6 +2,10 @@
 
 A small database project I'm building in C++ to learn how databases work.
 
+## v0.6
+
+You can now group changes into a transaction. Pick 8. Begin Transaction, make some changes, then pick 9. Commit to keep them all (and save them) or 10. Rollback to undo them all. Changes that are never committed are undone when you exit.
+
 ## v0.5
 
 You can now delete a row (7. Delete Row). The value at that row is removed from every column, and the rows after it move up one spot so all columns stay the same length.
@@ -24,4 +28,4 @@ cmake --build build
 ./build/IronDB
 ```
 
-Next up: transactions (BEGIN, COMMIT, ROLLBACK).
+Next up: a write-ahead log, so a crash can never leave the save file half written.
