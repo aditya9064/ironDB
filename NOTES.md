@@ -1,5 +1,15 @@
 # Notes
 
+## v0.4
+
+- Added save/load. Tables go to irondb.db in the folder you run IronDB from.
+- Loads automatically on start, saves on exit and with menu option 6.
+- Table::save writes the table name, column count, row count, the column names, then every row.
+- loadTable in main.cpp reads it back with >> and rebuilds the table using insertRow.
+- Used ofstream and ifstream for the first time. Passing the stream by reference lets each table write to the same file.
+- Tested: made two tables, updated a row, quit, reopened, and every table name, column name, and value came back.
+- Problem to fix later: if the program crashes while saving, the file can be left half written.
+
 ## v0.3
 
 - Added Column and Table classes in their own .h and .cpp files.

@@ -1,7 +1,7 @@
 /** Course: CSC2210
 Instructor: Dr. Ukegbu 
 Last Modifier: Liam Salas 
-Last Modified: 2026-10-18
+Last Modified: 2026-12-06
 **/
 
 #include "Table.h"
@@ -76,5 +76,21 @@ void Table::print() const {
 
     if (rowCount == 0) {
         cout << "(no rows)\n";
+    }
+}
+
+// Writes the table to the save file. The layout is:
+// name, column count, row count, then the column names, then every row.
+void Table::save(ofstream& out) const {
+    out << name << " " << columnCount << " " << rowCount << endl;
+    for (int i = 0; i < columnCount; i++) {
+        out << columns[i].getName() << " ";
+    }
+    out << endl;
+    for (int row = 0; row < rowCount; row++) {
+        for (int i = 0; i < columnCount; i++) {
+            out << columns[i].getValue(row) << " ";
+        }
+        out << endl;
     }
 }

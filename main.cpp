@@ -1,9 +1,10 @@
 /** Course: CSC2210
 Instructor: Dr. Ukegbu 
 Last Modifier: Liam Salas, Aditya Miriyala
-Last Modified: 2026-10-18
+Last Modified: 2026-12-06
 **/
 
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -11,6 +12,7 @@ Last Modified: 2026-10-18
 using namespace std;
 
 const int MAX_TABLES{10};
+const string DATA_FILE{"irondb.db"};
 
 // Keeps asking until the user enters a number. Returns false if input ends.
 bool readInt(int& value) {
@@ -56,21 +58,98 @@ string* askForRow(Table* table) {
     return values;
 }
 
+// Saves every table to DATA_FILE. The first line is the number of tables.
+void saveTables(Table* tables[], int count) {
+    ofstream out(DATA_FILE);
+    if (!out) {
+        cout << "Could not save to " << DATA_FILE << ".\n";
+        return;
+    }
+    out << count << endl;
+    for (int i = 0; i < count; i++) {
+        tables[i]->save(out);
+    }
+    out.close();
+    cout << "Saved " << count << " table(s) to " << DATA_FILE << ".\n";
+}
+
+// Reads one table from the file. Returns nullptr if the file is broken.
+Table* loadTable(ifstream& in) {
+    string name;
+    int numColumns{0};
+    int numRows{0};
+    in >> name >> numColumns >> numRows;
+    if (!in || numColumns < 1 || numRows < 0) {
+        return nullptr;
+    }
+
+    string* columnNames{new string[numColumns]};
+    for (int i = 0; i < numColumns; i++) {
+        in >> columnNames[i];
+    }
+    Table* table{new Table(name, columnNames, numColumns)};
+    delete[] columnNames;
+
+    string* values{new string[numColumns]};
+    for (int row = 0; row < numRows; row++) {
+        for (int i = 0; i < numColumns; i++) {
+            in >> values[i];
+        }
+        table->insertRow(values);
+    }
+    delete[] values;
+
+    // If we ran out of file part way through, the table is incomplete.
+    if (!in) {
+        delete table;
+        return nullptr;
+    }
+    return table;
+}
+
+// Loads saved tables into the array and returns how many were loaded.
+// If there is no save file yet, nothing is loaded.
+int loadTables(Table* tables[]) {
+    ifstream in(DATA_FILE);
+    if (!in) {
+        return 0;
+    }
+    int count{0};
+    in >> count;
+
+    int loaded{0};
+    while (loaded < count && loaded < MAX_TABLES) {
+        Table* table{loadTable(in)};
+        if (table == nullptr) {
+            cout << "Warning: " << DATA_FILE << " looks damaged. Some tables could not be loaded.\n";
+            break;
+        }
+        tables[loaded] = table;
+        loaded++;
+    }
+    in.close();
+    return loaded;
+}
+
 int main() {
     Table* tables[MAX_TABLES]{};
-    int tableCount{0};
+    int tableCount{loadTables(tables)};
+    if (tableCount > 0) {
+        cout << "Loaded " << tableCount << " table(s) from " << DATA_FILE << ".\n";
+    }
 
     // Keep showing the menu until the user picks 0.
     int choice{-1};
     while (choice != 0) {
         cout << "\n====================\n";
-        cout << "    IRONDB v0.3\n";
+        cout << "    IRONDB v0.4\n";
         cout << "====================\n";
         cout << "1. Create Table\n";
         cout << "2. Insert Row\n";
         cout << "3. Show Table\n";
         cout << "4. List Tables\n";
         cout << "5. Update Row\n";
+        cout << "6. Save\n";
         cout << "0. Exit" << endl; // force buffer flush
 
         cout << "Enter your choice: ";
@@ -159,6 +238,10 @@ int main() {
                 break;
             }
 
+            case 6:
+                saveTables(tables, tableCount);
+                break;
+
             case 0:
                 cout << "Exiting IronDB.\n";
                 break;
@@ -168,6 +251,9 @@ int main() {
                 break;
         }
     }
+
+    // Save before quitting so nothing is lost.
+    saveTables(tables, tableCount);
 
     for (int i = 0; i < tableCount; i++) {
         delete tables[i];

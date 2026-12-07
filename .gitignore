@@ -3,3 +3,6 @@
 !/.vscode/development_log.md
 /.DS_Store
 /main
+/irondb.db
+/.idea/
+/cmake-build-*/
