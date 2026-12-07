@@ -1,5 +1,18 @@
 # Notes
 
+## v0.7
+
+- Added a write-ahead log (WAL): new WriteAheadLog class in WriteAheadLog.h / WriteAheadLog.cpp, and menu option 11. Show Log.
+- "Write-ahead" means the change is written to irondb.wal FIRST, and only then made to the tables. If the program dies in between, the log still has it.
+- Each log entry is one numbered line: BEGIN, COMMIT, ROLLBACK, CREATE <table> <n> <columns>, INSERT <table> <values>, UPDATE <table> <row> <values>, DELETE <table> <row>.
+- A change made outside a transaction is logged as BEGIN, the change, COMMIT, so every change in the log belongs to a transaction. A transaction with no COMMIT at the end never finished.
+- The log file is opened with ios::app so new entries go at the end. endl flushes each line to the file right away.
+- After a save works, the log is emptied (opening the file without ios::app clears it). If the save fails, the log is kept.
+- On startup, leftover entries mean the last run crashed. They are moved to irondb.wal.old with rename() so the next save does not erase them.
+- Tested: plain changes, rollback, commit, and a real crash (killed the process with taskkill). After the crash, the committed row D was in the log but missing from irondb.db, and the unfinished row E had no COMMIT. Both were kept in irondb.wal.old on restart.
+- Next: replaying the log on startup, so D is put back and E is thrown away automatically.
+- Terminal build: "clang++ -std=c++20 main.cpp Table.cpp Column.cpp Transaction.cpp WriteAheadLog.cpp -o build/IronDB"
+
 ## v0.6
 
 - Added transactions: 8. Begin Transaction, 9. Commit, 10. Rollback.

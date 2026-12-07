@@ -6,3 +6,5 @@
 /irondb.db
 /.idea/
 /cmake-build-*/
+/irondb.wal
+/irondb.wal.old

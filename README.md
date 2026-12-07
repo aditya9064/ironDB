@@ -2,6 +2,10 @@
 
 A small database project I'm building in C++ to learn how databases work.
 
+## v0.7
+
+IronDB now keeps a write-ahead log in `irondb.wal`. Every change is written to the log *before* it is made to the tables, so if IronDB crashes, the log still shows what happened since the last save. Pick 11. Show Log to see it. Saving empties the log, because the data file then has every change in it. If IronDB finds leftover log entries when it starts, it means the last run crashed, and those entries are moved to `irondb.wal.old` instead of being lost.
+
 ## v0.6
 
 You can now group changes into a transaction. Pick 8. Begin Transaction, make some changes, then pick 9. Commit to keep them all (and save them) or 10. Rollback to undo them all. Changes that are never committed are undone when you exit.
@@ -28,4 +32,4 @@ cmake --build build
 ./build/IronDB
 ```
 
-Next up: a write-ahead log, so a crash can never leave the save file half written.
+Next up: a CRASH command that stops IronDB on purpose in the middle of its work, to test the log.
