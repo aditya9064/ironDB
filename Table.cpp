@@ -70,6 +70,28 @@ bool Table::deleteRow(int row) {
     return true;
 }
 
+// Puts a whole row back at a position. Used to undo a delete.
+bool Table::insertRowAt(int row, const string* rowValues) {
+    if (row < 0 || row > rowCount) {
+        return false;
+    }
+    for (int i = 0; i < columnCount; i++) {
+        columns[i].insertValueAt(row, rowValues[i]);
+    }
+    rowCount++;
+    return true;
+}
+
+// Returns a new array with a copy of one row's values.
+// The caller owns the array and must delete[] it.
+string* Table::copyRow(int row) const {
+    string* rowValues{new string[columnCount]};
+    for (int i = 0; i < columnCount; i++) {
+        rowValues[i] = columns[i].getValue(row);
+    }
+    return rowValues;
+}
+
 void Table::print() const {
     cout << "Table: " << name << "\n";
     cout << "row";

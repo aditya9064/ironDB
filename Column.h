@@ -22,6 +22,7 @@ public:
     void addValue(const std::string& value);
     bool setValue(int index, const std::string& value);
     bool removeValue(int index);
+    bool insertValueAt(int index, const std::string& value);
     std::string getValue(int index) const;
     int getSize() const;
 

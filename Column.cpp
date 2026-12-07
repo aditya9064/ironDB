@@ -50,6 +50,23 @@ bool Column::removeValue(int index) {
     return true;
 }
 
+// Puts a value at index and moves every value from index onward up one spot.
+// This is the opposite of removeValue, so a deleted value can be put back.
+bool Column::insertValueAt(int index, const string& value) {
+    if (index < 0 || index > size) {
+        return false;
+    }
+    if (size == capacity) {
+        grow();
+    }
+    for (int i = size; i > index; i--) {
+        values[i] = values[i - 1];
+    }
+    values[index] = value;
+    size++;
+    return true;
+}
+
 string Column::getValue(int index) const {
     if (index < 0 || index >= size) {
         return "";
