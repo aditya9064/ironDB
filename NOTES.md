@@ -1,5 +1,18 @@
 # Notes
 
+## v0.10
+
+- Added checksums. New Checksum.h / Checksum.cpp with three functions: checksumOf, addChecksum and checkFile.
+- checksumOf adds up the code of every character, and each code is multiplied by its position (1, 2, 3, ...). Without the position, swapping two characters (like "SE" to "ES") gives the same sum and would not be caught. The sum is kept small with % 1000000007 so it fits in a long long.
+- After saveTables finishes writing, addChecksum reads the file back and adds "CHECKSUM <number>" as the last line (opened with ios::app). The backup is copied after that, so it has a checksum too.
+- checkFile reads the file line by line. Every line except the last one is part of the text, and the last line is split with stringstream into the word CHECKSUM and the number. It returns an enum: CHECKSUM_OK, CHECKSUM_MISSING or CHECKSUM_WRONG (first time using an enum).
+- loadTables checks the checksum first. If it is wrong, the file counts as damaged, so the v0.9 recovery takes over: load the backup, then replay the log.
+- A file with no checksum (for example, one saved by v0.9) still loads, with a note that it could not be checked. A half-written file has no checksum either, but the loader already finds those because they end early.
+- Problem found while testing: if the data file and the backup are both bad, IronDB starts empty and saves right away, which erased the damaged file for good. Fixed by copying the damaged file to irondb.db.damaged before recovery.
+- Tested: checksum is written, clean restart, one value edited by hand (backup loaded), two characters swapped (caught), data file and backup both edited (starts empty, damaged file kept), an old v0.9 file with no checksum, crash now, and crash halfway through saving.
+- Known limitation: deleting the CHECKSUM line by hand makes the file look like an old one, so it loads without being checked.
+- Terminal build: "clang++ -std=c++20 main.cpp Table.cpp Column.cpp Transaction.cpp WriteAheadLog.cpp Checksum.cpp -o build/IronDB"
+
 ## v0.9
 
 - Added automatic crash recovery: WriteAheadLog::recover() runs when IronDB starts, before the log is opened.
