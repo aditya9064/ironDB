@@ -2,6 +2,10 @@
 
 A small database project I'm building in C++ to learn how databases work.
 
+## v0.9
+
+IronDB now fixes itself after a crash. When it starts, it reads any entries left in the log and redoes every transaction that reached COMMIT. Transactions that never finished are thrown away, and rolled back ones are skipped. Every save also keeps a copy of itself in `irondb.db.bak`. If a crash leaves `irondb.db` half written, IronDB loads the backup and then replays the log on top of it, so no committed change is lost. Try it with 12. Crash (test).
+
 ## v0.8
 
 You can now crash IronDB on purpose to test it: pick 12. Crash (test). Choice 1 stops IronDB right away without saving, like pulling the plug. Choice 2 stops it halfway through saving, so `irondb.db` is left half written. Start IronDB again to see what was left behind in the log and the data file.
@@ -36,4 +40,4 @@ cmake --build build
 ./build/IronDB
 ```
 
-Next up: automatic recovery, so IronDB uses the log to fix itself after a crash.
+Next up: checksums, so IronDB can tell when a save file was damaged or edited by hand.

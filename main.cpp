@@ -1,7 +1,7 @@
 /** Course: CSC2210
 Instructor: Dr. Ukegbu 
 Last Modifier: Liam Salas, Aditya Miriyala
-Last Modified: 2026-12-06
+Last Modified: 2026-12-07
 **/
 
 #include <cstdlib>
@@ -17,6 +17,7 @@ using namespace std;
 const int MAX_TABLES{10};
 const string DATA_FILE{"irondb.db"};
 const string LOG_FILE{"irondb.wal"};
+const string BACKUP_FILE{"irondb.db.bak"};
 
 // Keeps asking until the user enters a number. Returns false if input ends.
 bool readInt(int& value) {
@@ -71,9 +72,42 @@ void crash(const string& message) {
     exit(1);
 }
 
+// Frees every table in the array and sets the count back to 0.
+void deleteTables(Table* tables[], int& count) {
+    for (int i = 0; i < count; i++) {
+        delete tables[i];
+        tables[i] = nullptr;
+    }
+    count = 0;
+}
+
+bool fileExists(const string& fileName) {
+    ifstream in(fileName);
+    return in.is_open();
+}
+
+// Copies a file line by line. Returns false if something went wrong.
+bool copyFile(const string& from, const string& to) {
+    ifstream in(from);
+    ofstream out(to);
+    if (!in || !out) {
+        return false;
+    }
+    string line;
+    while (getline(in, line)) {
+        out << line << "\n";
+    }
+    out.close();
+    return !out.fail();
+}
+
 // Saves every table to DATA_FILE. The first line is the number of tables.
-// Once the save works, the log is emptied because the data file now has
-// every change in it. If the save fails, the log is kept.
+// Once the save works:
+//   1. DATA_FILE is copied to BACKUP_FILE, so there is always a copy of the
+//      last save that finished. If a later save crashes halfway, the backup
+//      is still whole.
+//   2. The log is emptied, because the data file now has every change in it.
+// If the save fails, the log is kept.
 // If crashHalfway is true, the program crashes after writing only half of
 // the tables, so the data file is left half written (used by the CRASH command).
 void saveTables(Table* tables[], int count, WriteAheadLog& log, bool crashHalfway = false) {
@@ -99,6 +133,9 @@ void saveTables(Table* tables[], int count, WriteAheadLog& log, bool crashHalfwa
     if (!out) {
         cout << "Something went wrong while saving. The log was kept.\n";
         return;
+    }
+    if (!copyFile(DATA_FILE, BACKUP_FILE)) {
+        cout << "Warning: could not update the backup " << BACKUP_FILE << ".\n";
     }
     log.clear();
     cout << "Saved " << count << " table(s) to " << DATA_FILE << ".\n";
@@ -152,21 +189,26 @@ Table* loadTable(ifstream& in) {
     return table;
 }
 
-// Loads saved tables into the array and returns how many were loaded.
-// If there is no save file yet, nothing is loaded.
-int loadTables(Table* tables[]) {
-    ifstream in(DATA_FILE);
+// Loads saved tables from a file into the array and returns how many were loaded.
+// If there is no file yet, nothing is loaded. damaged is set to true if the
+// file is not complete (for example, a save that crashed halfway).
+int loadTables(Table* tables[], const string& fileName, bool& damaged) {
+    damaged = false;
+    ifstream in(fileName);
     if (!in) {
         return 0;
     }
     int count{0};
-    in >> count;
+    if (!(in >> count) || count < 0) {
+        damaged = true; // Every save starts with the table count, so this file is broken.
+        return 0;
+    }
 
     int loaded{0};
     while (loaded < count && loaded < MAX_TABLES) {
         Table* table{loadTable(in)};
         if (table == nullptr) {
-            cout << "Warning: " << DATA_FILE << " looks damaged. Some tables could not be loaded.\n";
+            damaged = true;
             break;
         }
         tables[loaded] = table;
@@ -178,17 +220,43 @@ int loadTables(Table* tables[]) {
 
 int main() {
     Table* tables[MAX_TABLES]{};
-    int tableCount{loadTables(tables)};
-    if (tableCount > 0) {
+    bool damaged{false};
+    int tableCount{loadTables(tables, DATA_FILE, damaged)};
+
+    // A damaged data file means a save crashed halfway. Throw away the half
+    // that loaded and use the backup of the last save that finished instead.
+    if (damaged) {
+        cout << "Warning: " << DATA_FILE << " is damaged (a save did not finish).\n";
+        deleteTables(tables, tableCount);
+        if (fileExists(BACKUP_FILE)) {
+            bool backupDamaged{false};
+            tableCount = loadTables(tables, BACKUP_FILE, backupDamaged);
+            if (backupDamaged) {
+                cout << "The backup " << BACKUP_FILE << " is damaged too. Starting with no tables.\n";
+                deleteTables(tables, tableCount);
+            } else {
+                cout << "Loaded " << tableCount << " table(s) from the backup " << BACKUP_FILE << ".\n";
+            }
+        } else {
+            // No save ever finished, so the log has every change from the start.
+            cout << "No backup found. Starting with no tables and rebuilding from the log.\n";
+        }
+    } else if (tableCount > 0) {
         cout << "Loaded " << tableCount << " table(s) from " << DATA_FILE << ".\n";
     }
 
+    // Redo the committed changes that were in the log when IronDB crashed.
     WriteAheadLog log(LOG_FILE);
-    int leftover{log.open()};
+    int leftover{log.recover(tables, tableCount, MAX_TABLES)};
+    log.open();
     if (leftover > 0) {
-        cout << "Warning: IronDB did not exit cleanly last time. The log had " << leftover
-             << " entries that were never saved.\n";
-        cout << "They were moved to " << LOG_FILE << ".old so they are not lost.\n";
+        cout << "  The old log was kept in " << LOG_FILE << ".old so you can look at it.\n";
+    }
+
+    // Save right away so the data file is complete and the log starts empty.
+    if (damaged || leftover > 0) {
+        saveTables(tables, tableCount, log);
+        cout << "Recovery finished.\n";
     }
 
     Transaction transaction;
@@ -197,7 +265,7 @@ int main() {
     int choice{-1};
     while (choice != 0) {
         cout << "\n====================\n";
-        cout << "    IRONDB v0.8\n";
+        cout << "    IRONDB v0.9\n";
         cout << "====================\n";
         if (transaction.isActive()) {
             cout << "[Transaction open: " << transaction.getChangeCount() << " change(s) not committed]\n";
