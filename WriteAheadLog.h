@@ -17,6 +17,7 @@ struct ReplayResult {
     int changes{0};    // Changes made inside those transactions.
     int thrownAway{0}; // Transactions that never finished.
     int rolledBack{0}; // Transactions that were rolled back on purpose.
+    int stopIndex{-1}; // Where the replay stopped, if it was told to stop early.
 };
 
 // Writes every change to a log file BEFORE the change is made to the tables.
@@ -25,9 +26,11 @@ struct ReplayResult {
 //   3 INSERT Students Kush CS
 // A COMMIT entry also has the time it happened (seconds since 1970):
 //   4 COMMIT 1796688000
+// The first line of the log says which save (checkpoint) it starts after:
+//   0 CHECKPOINT 5
 // Before the log is emptied, its entries are added to the end of a history
-// file, which is never emptied. Replaying the history up to one COMMIT gives
-// back the tables exactly as they were at that time.
+// file. Replaying the history up to one COMMIT gives back the tables exactly
+// as they were at that time.
 class WriteAheadLog {
 public:
     WriteAheadLog(const std::string& logFileName, const std::string& historyFileName);
@@ -35,8 +38,14 @@ public:
     WriteAheadLog(const WriteAheadLog&) = delete;
     WriteAheadLog& operator=(const WriteAheadLog&) = delete;
 
+    // The number of the last save that finished. Every save adds one.
+    void setCheckpoint(int number);
+    int getCheckpoint() const;
+
     // Crash recovery. Reads entries left over from a crash and redoes every
     // transaction that reached COMMIT. Unfinished ones are thrown away.
+    // If the log is older than the data file's checkpoint, its changes are
+    // already saved, so nothing is redone.
     // Call this before open(). Returns how many entries were found.
     int recover(Table* tables[], int& tableCount, int maxTables);
 
@@ -51,6 +60,7 @@ public:
     void logUpdate(const Table* table, int row, const std::string* values);
     void logDelete(const Table* table, int row);
     void logReset();
+    void logSnapshot();
     // Logs a CREATE for every table and an INSERT for every row.
     void logTables(Table* tables[], int tableCount);
 
@@ -64,8 +74,12 @@ public:
     // Builds the tables as they were right after restore point number point.
     void restoreTo(int point, Table* tables[], int& tableCount, int maxTables);
 
-    // Adds the log to the history, then empties it. Call this after the
-    // tables are saved to the data file.
+    // Compaction. Merges every restore point up to point into one snapshot,
+    // so the history gets smaller. Returns false if something went wrong.
+    bool compactTo(int point, int maxTables, int& entriesBefore, int& entriesAfter);
+
+    // Adds the log to the history, then empties it and starts it again from
+    // the current checkpoint. Call this after the tables are saved.
     void clear();
     int getEntryCount() const;
     void print() const;
@@ -75,7 +89,9 @@ private:
     std::string historyName;
     std::ofstream out;
     int entryCount{0};
+    int checkpoint{0};
     void writeEntry(const std::string& text);
+    void writeCheckpoint();
     bool archive();
     bool redo(const std::string& entry, Table* tables[], int& tableCount, int maxTables);
     ReplayResult replay(const std::string* entries, int numEntries, int lastCommit,

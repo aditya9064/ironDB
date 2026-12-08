@@ -20,6 +20,16 @@ string entryType(const string& entry) {
     return type;
 }
 
+// Returns the number in a "CHECKPOINT <number>" entry.
+int checkpointNumber(const string& entry) {
+    stringstream line(entry);
+    int number{0};
+    string type;
+    int checkpoint{-1};
+    line >> number >> type >> checkpoint;
+    return checkpoint;
+}
+
 // Returns the entry without the number at the front, for printing.
 string entryText(const string& entry) {
     int space{static_cast<int>(entry.find(' '))};
@@ -109,14 +119,46 @@ WriteAheadLog::~WriteAheadLog() {
     }
 }
 
+void WriteAheadLog::setCheckpoint(int number) {
+    checkpoint = number;
+}
+
+int WriteAheadLog::getCheckpoint() const {
+    return checkpoint;
+}
+
 int WriteAheadLog::recover(Table* tables[], int& tableCount, int maxTables) {
     int numEntries{0};
     string* entries{readEntries(fileName, numEntries)};
-    if (entries == nullptr) {
+
+    // The CHECKPOINT line is not a change, so it is not counted.
+    int changeEntries{0};
+    int logCheckpoint{-1}; // Stays -1 for a log from before v0.12, which has no CHECKPOINT line.
+    for (int i = 0; i < numEntries; i++) {
+        if (entryType(entries[i]) == "CHECKPOINT") {
+            logCheckpoint = checkpointNumber(entries[i]);
+        } else {
+            changeEntries++;
+        }
+    }
+    if (changeEntries == 0) {
+        delete[] entries;
         return 0; // Last run exited cleanly. Nothing to recover.
     }
 
-    cout << "Recovering: IronDB did not exit cleanly. The log has " << numEntries << " entries.\n";
+    cout << "Recovering: IronDB did not exit cleanly. The log has " << changeEntries << " entries.\n";
+
+    // If the crash happened after a save finished but before the log was
+    // emptied, the data file already has these changes. Redoing them would
+    // make them happen twice.
+    if (logCheckpoint != -1 && logCheckpoint < checkpoint) {
+        cout << "  The log starts after save " << logCheckpoint << ", but the data file is from save "
+             << checkpoint << ".\n";
+        cout << "  These changes were already saved, so nothing needs to be redone.\n";
+        delete[] entries;
+        return changeEntries;
+    }
+
     ReplayResult result{replay(entries, numEntries, 0, tables, tableCount, maxTables)};
     delete[] entries;
 
@@ -125,7 +167,7 @@ int WriteAheadLog::recover(Table* tables[], int& tableCount, int maxTables) {
     if (result.rolledBack > 0) {
         cout << "  Skipped " << result.rolledBack << " rolled back transaction(s).\n";
     }
-    return numEntries;
+    return changeEntries;
 }
 
 // Walks the entries from top to bottom. A transaction's changes are only made
@@ -154,6 +196,7 @@ ReplayResult WriteAheadLog::replay(const string* entries, int numEntries, int la
             result.redone++;
             start = -1;
             if (result.redone == lastCommit) {
+                result.stopIndex = i;
                 return result;
             }
         } else if (type == "ROLLBACK" && start != -1) {
@@ -179,7 +222,8 @@ bool WriteAheadLog::redo(const string& entry, Table* tables[], int& tableCount, 
     }
 
     // RESET deletes every table. A restore logs it before the restored tables.
-    if (type == "RESET") {
+    // SNAPSHOT does the same thing, but marks a snapshot made by compaction.
+    if (type == "RESET" || type == "SNAPSHOT") {
         for (int i = 0; i < tableCount; i++) {
             delete tables[i];
             tables[i] = nullptr;
@@ -256,7 +300,7 @@ int WriteAheadLog::open() {
     ifstream in(fileName);
     string line;
     while (getline(in, line)) {
-        if (!line.empty()) {
+        if (!line.empty() && entryType(line) != "CHECKPOINT") {
             leftover++;
         }
     }
@@ -271,12 +315,14 @@ int WriteAheadLog::open() {
         rename(fileName.c_str(), oldName.c_str());
     }
 
-    // ios::app adds new entries to the end of the file.
-    out.open(fileName, ios::app);
+    // The log has no changes in it now, so it can be started over with the
+    // current checkpoint as its first line.
+    out.open(fileName);
     if (!out) {
         cout << "Warning: could not open " << fileName << ". Changes will not be logged.\n";
     }
     entryCount = 0;
+    writeCheckpoint();
     return leftover;
 }
 
@@ -330,6 +376,11 @@ void WriteAheadLog::logReset() {
     writeEntry("RESET");
 }
 
+// SNAPSHOT (deletes every table, then the snapshot's tables are created)
+void WriteAheadLog::logSnapshot() {
+    writeEntry("SNAPSHOT");
+}
+
 void WriteAheadLog::logTables(Table* tables[], int tableCount) {
     for (int t = 0; t < tableCount; t++) {
         Table* table{tables[t]};
@@ -358,6 +409,7 @@ void WriteAheadLog::writeSnapshot(Table* tables[], int tableCount) {
         return;
     }
     logBegin();
+    logSnapshot();
     logTables(tables, tableCount);
     logCommit();
     out.close();
@@ -383,6 +435,8 @@ int WriteAheadLog::listRestorePoints() const {
                 cout << "(no changes)\n";
             } else if (entryType(entries[start + 1]) == "RESET") {
                 cout << "(restored to an earlier point)\n";
+            } else if (entryType(entries[start + 1]) == "SNAPSHOT") {
+                cout << "(snapshot of everything up to here)\n";
             } else {
                 cout << entryText(entries[start + 1]);
                 if (changes > 1) {
@@ -409,6 +463,54 @@ void WriteAheadLog::restoreTo(int point, Table* tables[], int& tableCount, int m
     delete[] entries;
 }
 
+// Replays the history up to the restore point, then writes a new history:
+// one snapshot transaction with the tables at that point, followed by every
+// entry that came after it. The old history is kept in a ".old" file first,
+// so a crash in the middle cannot lose it.
+bool WriteAheadLog::compactTo(int point, int maxTables, int& entriesBefore, int& entriesAfter) {
+    entriesBefore = 0;
+    entriesAfter = 0;
+    string* entries{readEntries(historyName, entriesBefore)};
+    if (entries == nullptr) {
+        return false;
+    }
+    Table** tables{new Table*[maxTables]{}};
+    int tableCount{0};
+    ReplayResult result{replay(entries, entriesBefore, point, tables, tableCount, maxTables)};
+
+    bool worked{false};
+    string oldName{historyName + ".old"};
+    remove(oldName.c_str());
+    if (result.stopIndex != -1 && rename(historyName.c_str(), oldName.c_str()) == 0) {
+        // Point out at the history for a moment so the normal log functions
+        // can write the snapshot. The log's own count is put back afterwards.
+        int logCount{entryCount};
+        out.close();
+        out.open(historyName);
+        entryCount = 0;
+        logBegin();
+        logSnapshot();
+        logTables(tables, tableCount);
+        writeEntry(entryText(entries[result.stopIndex])); // The same COMMIT, with its time.
+        for (int i = result.stopIndex + 1; i < entriesBefore; i++) {
+            entryCount++;
+            out << entries[i] << endl;
+        }
+        entriesAfter = entryCount;
+        worked = !out.fail();
+        out.close();
+        out.open(fileName, ios::app);
+        entryCount = logCount;
+    }
+
+    for (int i = 0; i < tableCount; i++) {
+        delete tables[i];
+    }
+    delete[] tables;
+    delete[] entries;
+    return worked;
+}
+
 // Adds every entry in the log to the end of the history file.
 bool WriteAheadLog::archive() {
     ifstream in(fileName);
@@ -418,7 +520,8 @@ bool WriteAheadLog::archive() {
     }
     string line;
     while (getline(in, line)) {
-        if (!line.empty()) {
+        // CHECKPOINT lines only matter to the log, so they are left out.
+        if (!line.empty() && entryType(line) != "CHECKPOINT") {
             history << line << "\n";
         }
     }
@@ -435,6 +538,15 @@ void WriteAheadLog::clear() {
     }
     out.open(fileName);
     entryCount = 0;
+    writeCheckpoint();
+}
+
+// The first line of the log says which save it starts after. It is numbered
+// 0 so it is not counted as a change.
+void WriteAheadLog::writeCheckpoint() {
+    if (out) {
+        out << "0 CHECKPOINT " << checkpoint << endl;
+    }
 }
 
 int WriteAheadLog::getEntryCount() const {
