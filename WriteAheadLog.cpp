@@ -1,11 +1,12 @@
 /** Course: CSC2210
 Instructor: Dr. Ukegbu
-Last Modifier: Liam Salas
+Last Modifier: Liam Salas, Khushal Lingamaneni
 Last Modified: 2026-12-07
 **/
 
 #include "WriteAheadLog.h"
 #include <cstdio>
+#include <ctime>
 #include <iostream>
 #include <sstream>
 using namespace std;
@@ -17,6 +18,61 @@ string entryType(const string& entry) {
     string type;
     line >> number >> type;
     return type;
+}
+
+// Returns the entry without the number at the front, for printing.
+string entryText(const string& entry) {
+    int space{static_cast<int>(entry.find(' '))};
+    if (space == -1) {
+        return entry;
+    }
+    return entry.substr(space + 1);
+}
+
+// Returns the time saved in a COMMIT entry as a date and time, like
+// 2026-12-07 20:15:02. Logs from before v0.11 have no time in their COMMITs.
+string commitTime(const string& entry) {
+    stringstream line(entry);
+    int number{0};
+    string type;
+    time_t seconds{0};
+    line >> number >> type >> seconds;
+    if (!line || seconds == 0) {
+        return "(time unknown)     ";
+    }
+    char buffer[30];
+    strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", localtime(&seconds));
+    return buffer;
+}
+
+// Reads every non-empty line of a file into a new array. The file is read
+// twice: once to count the lines, and once to fill the array.
+// Returns nullptr if there are no lines. The caller must delete[] the array.
+string* readEntries(const string& fileName, int& numEntries) {
+    numEntries = 0;
+    string line;
+    ifstream in(fileName);
+    while (getline(in, line)) {
+        if (!line.empty()) {
+            numEntries++;
+        }
+    }
+    in.close();
+    if (numEntries == 0) {
+        return nullptr;
+    }
+
+    string* entries{new string[numEntries]};
+    int index{0};
+    in.open(fileName);
+    while (index < numEntries && getline(in, line)) {
+        if (!line.empty()) {
+            entries[index] = line;
+            index++;
+        }
+    }
+    in.close();
+    return entries;
 }
 
 Table* findTableByName(Table* tables[], int tableCount, const string& name) {
@@ -42,8 +98,9 @@ string* readValues(stringstream& line, int numColumns) {
     return values;
 }
 
-WriteAheadLog::WriteAheadLog(const string& logFileName) {
+WriteAheadLog::WriteAheadLog(const string& logFileName, const string& historyFileName) {
     fileName = logFileName;
+    historyName = historyFileName;
 }
 
 WriteAheadLog::~WriteAheadLog() {
@@ -52,74 +109,62 @@ WriteAheadLog::~WriteAheadLog() {
     }
 }
 
-// The log is read twice: once to count the entries, and once to put them in
-// an array. Then the array is walked from top to bottom. A transaction's
-// changes are only made when its COMMIT is reached.
 int WriteAheadLog::recover(Table* tables[], int& tableCount, int maxTables) {
     int numEntries{0};
-    string line;
-    ifstream in(fileName);
-    while (getline(in, line)) {
-        if (!line.empty()) {
-            numEntries++;
-        }
-    }
-    in.close();
-    if (numEntries == 0) {
+    string* entries{readEntries(fileName, numEntries)};
+    if (entries == nullptr) {
         return 0; // Last run exited cleanly. Nothing to recover.
     }
 
-    string* entries{new string[numEntries]};
-    int index{0};
-    in.open(fileName);
-    while (index < numEntries && getline(in, line)) {
-        if (!line.empty()) {
-            entries[index] = line;
-            index++;
-        }
-    }
-    in.close();
-
     cout << "Recovering: IronDB did not exit cleanly. The log has " << numEntries << " entries.\n";
+    ReplayResult result{replay(entries, numEntries, 0, tables, tableCount, maxTables)};
+    delete[] entries;
+
+    cout << "  Redid " << result.redone << " committed transaction(s) (" << result.changes << " change(s)).\n";
+    cout << "  Threw away " << result.thrownAway << " unfinished transaction(s).\n";
+    if (result.rolledBack > 0) {
+        cout << "  Skipped " << result.rolledBack << " rolled back transaction(s).\n";
+    }
+    return numEntries;
+}
+
+// Walks the entries from top to bottom. A transaction's changes are only made
+// when its COMMIT is reached. If lastCommit is more than 0, it stops right
+// after that many commits (used to restore to a point in time).
+ReplayResult WriteAheadLog::replay(const string* entries, int numEntries, int lastCommit,
+                                   Table* tables[], int& tableCount, int maxTables) {
+    ReplayResult result;
     int start{-1}; // Where the open transaction's BEGIN is, or -1 if none is open.
-    int redone{0};
-    int changes{0};
-    int thrownAway{0};
-    int rolledBack{0};
     for (int i = 0; i < numEntries; i++) {
         string type{entryType(entries[i])};
         if (type == "BEGIN") {
             if (start != -1) {
-                thrownAway++; // The one before never finished.
+                result.thrownAway++; // The one before never finished.
             }
             start = i;
         } else if (type == "COMMIT" && start != -1) {
             // This transaction finished, so redo every change in it.
             for (int j = start + 1; j < i; j++) {
                 if (redo(entries[j], tables, tableCount, maxTables)) {
-                    changes++;
+                    result.changes++;
                 } else {
                     cout << "  Skipped an entry that did not make sense: " << entries[j] << "\n";
                 }
             }
-            redone++;
+            result.redone++;
             start = -1;
+            if (result.redone == lastCommit) {
+                return result;
+            }
         } else if (type == "ROLLBACK" && start != -1) {
-            rolledBack++; // It was undone on purpose, so there is nothing to redo.
+            result.rolledBack++; // It was undone on purpose, so there is nothing to redo.
             start = -1;
         }
     }
     if (start != -1) {
-        thrownAway++; // The last transaction never reached COMMIT.
+        result.thrownAway++; // The last transaction never reached COMMIT.
     }
-    delete[] entries;
-
-    cout << "  Redid " << redone << " committed transaction(s) (" << changes << " change(s)).\n";
-    cout << "  Threw away " << thrownAway << " unfinished transaction(s).\n";
-    if (rolledBack > 0) {
-        cout << "  Skipped " << rolledBack << " rolled back transaction(s).\n";
-    }
-    return numEntries;
+    return result;
 }
 
 // Makes one logged change to the tables, the same way the menu would.
@@ -128,8 +173,23 @@ bool WriteAheadLog::redo(const string& entry, Table* tables[], int& tableCount, 
     stringstream line(entry);
     int number{0};
     string type;
+    line >> number >> type;
+    if (!line) {
+        return false;
+    }
+
+    // RESET deletes every table. A restore logs it before the restored tables.
+    if (type == "RESET") {
+        for (int i = 0; i < tableCount; i++) {
+            delete tables[i];
+            tables[i] = nullptr;
+        }
+        tableCount = 0;
+        return true;
+    }
+
     string tableName;
-    line >> number >> type >> tableName;
+    line >> tableName;
     if (!line) {
         return false;
     }
@@ -189,7 +249,8 @@ bool WriteAheadLog::redo(const string& entry, Table* tables[], int& tableCount, 
 }
 
 // If the log still has entries, IronDB did not exit cleanly last time.
-// Those entries are moved to a ".old" file so they are not erased.
+// Those entries go into the history, and are moved to a ".old" file so
+// they are not erased.
 int WriteAheadLog::open() {
     int leftover{0};
     ifstream in(fileName);
@@ -202,6 +263,9 @@ int WriteAheadLog::open() {
     in.close();
 
     if (leftover > 0) {
+        if (!archive()) {
+            cout << "Warning: could not add the old log to " << historyName << ".\n";
+        }
         string oldName{fileName + ".old"};
         remove(oldName.c_str());
         rename(fileName.c_str(), oldName.c_str());
@@ -220,8 +284,9 @@ void WriteAheadLog::logBegin() {
     writeEntry("BEGIN");
 }
 
+// time(nullptr) gives the time right now, in seconds since 1970.
 void WriteAheadLog::logCommit() {
-    writeEntry("COMMIT");
+    writeEntry("COMMIT " + to_string(time(nullptr)));
 }
 
 void WriteAheadLog::logRollback() {
@@ -260,9 +325,114 @@ void WriteAheadLog::logDelete(const Table* table, int row) {
     writeEntry("DELETE " + table->getName() + " " + to_string(row));
 }
 
-// Opening a file without ios::app throws away everything in it.
+// RESET (deletes every table)
+void WriteAheadLog::logReset() {
+    writeEntry("RESET");
+}
+
+void WriteAheadLog::logTables(Table* tables[], int tableCount) {
+    for (int t = 0; t < tableCount; t++) {
+        Table* table{tables[t]};
+        string* columnNames{new string[table->getColumnCount()]};
+        for (int i = 0; i < table->getColumnCount(); i++) {
+            columnNames[i] = table->getColumnName(i);
+        }
+        logCreate(table->getName(), columnNames, table->getColumnCount());
+        delete[] columnNames;
+
+        for (int row = 0; row < table->getRowCount(); row++) {
+            string* values{table->copyRow(row)};
+            logInsert(table, values);
+            delete[] values;
+        }
+    }
+}
+
+// The log file is not open yet, so out can be pointed at the history file
+// for a moment. Then the normal log functions write the tables there as one
+// committed transaction.
+void WriteAheadLog::writeSnapshot(Table* tables[], int tableCount) {
+    out.open(historyName, ios::app);
+    if (!out) {
+        cout << "Warning: could not start the history in " << historyName << ".\n";
+        return;
+    }
+    logBegin();
+    logTables(tables, tableCount);
+    logCommit();
+    out.close();
+    entryCount = 0;
+}
+
+int WriteAheadLog::listRestorePoints() const {
+    int numEntries{0};
+    string* entries{readEntries(historyName, numEntries)};
+    int points{0};
+    int start{-1};
+    // A restore point is a COMMIT that ends a transaction, counted the same
+    // way replay() counts them.
+    for (int i = 0; i < numEntries; i++) {
+        string type{entryType(entries[i])};
+        if (type == "BEGIN") {
+            start = i;
+        } else if (type == "COMMIT" && start != -1) {
+            points++;
+            int changes{i - start - 1};
+            cout << points << ". " << commitTime(entries[i]) << "  ";
+            if (changes == 0) {
+                cout << "(no changes)\n";
+            } else if (entryType(entries[start + 1]) == "RESET") {
+                cout << "(restored to an earlier point)\n";
+            } else {
+                cout << entryText(entries[start + 1]);
+                if (changes > 1) {
+                    cout << " (+" << changes - 1 << " more)";
+                }
+                cout << "\n";
+            }
+            start = -1;
+        } else if (type == "ROLLBACK") {
+            start = -1;
+        }
+    }
+    delete[] entries;
+    return points;
+}
+
+void WriteAheadLog::restoreTo(int point, Table* tables[], int& tableCount, int maxTables) {
+    int numEntries{0};
+    string* entries{readEntries(historyName, numEntries)};
+    if (entries == nullptr) {
+        return;
+    }
+    replay(entries, numEntries, point, tables, tableCount, maxTables);
+    delete[] entries;
+}
+
+// Adds every entry in the log to the end of the history file.
+bool WriteAheadLog::archive() {
+    ifstream in(fileName);
+    ofstream history(historyName, ios::app);
+    if (!history) {
+        return false;
+    }
+    string line;
+    while (getline(in, line)) {
+        if (!line.empty()) {
+            history << line << "\n";
+        }
+    }
+    history.close();
+    return !history.fail();
+}
+
+// Opening a file without ios::app throws away everything in it, so the log
+// is added to the history first.
 void WriteAheadLog::clear() {
     out.close();
+    if (!archive()) {
+        cout << "Warning: could not add the log to " << historyName << ".\n";
+    }
     out.open(fileName);
     entryCount = 0;
 }
