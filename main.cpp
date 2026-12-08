@@ -1,6 +1,6 @@
 /** Course: CSC2210
 Instructor: Dr. Ukegbu 
-Last Modifier: Liam Salas, Aditya Miriyala
+Last Modifier: Liam Salas, Aditya Miriyala, Khushal Lingamaneni
 Last Modified: 2026-12-07
 **/
 
@@ -9,6 +9,7 @@ Last Modified: 2026-12-07
 #include <iostream>
 #include <limits>
 #include <string>
+#include "Checksum.h"
 #include "Table.h"
 #include "Transaction.h"
 #include "WriteAheadLog.h"
@@ -18,6 +19,7 @@ const int MAX_TABLES{10};
 const string DATA_FILE{"irondb.db"};
 const string LOG_FILE{"irondb.wal"};
 const string BACKUP_FILE{"irondb.db.bak"};
+const string DAMAGED_FILE{"irondb.db.damaged"};
 
 // Keeps asking until the user enters a number. Returns false if input ends.
 bool readInt(int& value) {
@@ -101,7 +103,8 @@ bool copyFile(const string& from, const string& to) {
     return !out.fail();
 }
 
-// Saves every table to DATA_FILE. The first line is the number of tables.
+// Saves every table to DATA_FILE. The first line is the number of tables,
+// and the last line is the checksum of everything above it.
 // Once the save works:
 //   1. DATA_FILE is copied to BACKUP_FILE, so there is always a copy of the
 //      last save that finished. If a later save crashes halfway, the backup
@@ -132,6 +135,12 @@ void saveTables(Table* tables[], int count, WriteAheadLog& log, bool crashHalfwa
     out.close();
     if (!out) {
         cout << "Something went wrong while saving. The log was kept.\n";
+        return;
+    }
+    // The checksum goes on last. A save that never got this far has no
+    // checksum line, so it is not trusted the next time IronDB starts.
+    if (!addChecksum(DATA_FILE)) {
+        cout << "Could not add the checksum to " << DATA_FILE << ". The log was kept.\n";
         return;
     }
     if (!copyFile(DATA_FILE, BACKUP_FILE)) {
@@ -191,9 +200,17 @@ Table* loadTable(ifstream& in) {
 
 // Loads saved tables from a file into the array and returns how many were loaded.
 // If there is no file yet, nothing is loaded. damaged is set to true if the
-// file is not complete (for example, a save that crashed halfway).
+// file is not complete (for example, a save that crashed halfway) or if its
+// checksum does not match (the file was damaged or edited by hand).
 int loadTables(Table* tables[], const string& fileName, bool& damaged) {
     damaged = false;
+    ChecksumResult check{checkFile(fileName)};
+    if (check == CHECKSUM_WRONG) {
+        cout << "Warning: the checksum in " << fileName << " does not match. "
+             << "It was damaged or edited by hand.\n";
+        damaged = true;
+        return 0;
+    }
     ifstream in(fileName);
     if (!in) {
         return 0;
@@ -215,6 +232,11 @@ int loadTables(Table* tables[], const string& fileName, bool& damaged) {
         loaded++;
     }
     in.close();
+
+    // A file with no checksum line can still load fine, but it was not checked.
+    if (!damaged && check == CHECKSUM_MISSING) {
+        cout << "Note: " << fileName << " has no checksum, so it could not be checked.\n";
+    }
     return loaded;
 }
 
@@ -226,8 +248,13 @@ int main() {
     // A damaged data file means a save crashed halfway. Throw away the half
     // that loaded and use the backup of the last save that finished instead.
     if (damaged) {
-        cout << "Warning: " << DATA_FILE << " is damaged (a save did not finish).\n";
+        cout << "Warning: " << DATA_FILE << " is damaged and will not be used.\n";
         deleteTables(tables, tableCount);
+        // Recovery saves over the data file, so keep a copy of the damaged
+        // one first. Nothing is thrown away, even if the backup is bad too.
+        if (copyFile(DATA_FILE, DAMAGED_FILE)) {
+            cout << "  The damaged file was kept in " << DAMAGED_FILE << " so you can look at it.\n";
+        }
         if (fileExists(BACKUP_FILE)) {
             bool backupDamaged{false};
             tableCount = loadTables(tables, BACKUP_FILE, backupDamaged);
@@ -265,7 +292,7 @@ int main() {
     int choice{-1};
     while (choice != 0) {
         cout << "\n====================\n";
-        cout << "    IRONDB v0.9\n";
+        cout << "    IRONDB v0.10\n";
         cout << "====================\n";
         if (transaction.isActive()) {
             cout << "[Transaction open: " << transaction.getChangeCount() << " change(s) not committed]\n";

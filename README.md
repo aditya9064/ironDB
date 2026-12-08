@@ -2,6 +2,10 @@
 
 A small database project I'm building in C++ to learn how databases work.
 
+## v0.10
+
+IronDB can now tell when its save file was damaged or edited by hand. Every save ends with a `CHECKSUM` line, which is a number worked out from every character in the file. When IronDB starts, it works the number out again. If even one character changed, the numbers do not match, so IronDB does not trust the file. It loads the backup and replays the log instead, the same way it recovers from a crash. The bad file is kept in `irondb.db.damaged` so you can look at it.
+
 ## v0.9
 
 IronDB now fixes itself after a crash. When it starts, it reads any entries left in the log and redoes every transaction that reached COMMIT. Transactions that never finished are thrown away, and rolled back ones are skipped. Every save also keeps a copy of itself in `irondb.db.bak`. If a crash leaves `irondb.db` half written, IronDB loads the backup and then replays the log on top of it, so no committed change is lost. Try it with 12. Crash (test).
@@ -40,4 +44,4 @@ cmake --build build
 ./build/IronDB
 ```
 
-Next up: checksums, so IronDB can tell when a save file was damaged or edited by hand.
+Next up: point-in-time restore, so you can roll the database back to how it was at an earlier time.
