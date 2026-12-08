@@ -1,5 +1,19 @@
 # Notes
 
+## v0.12
+
+- Added checkpoints. Every save gets the next number, and saveTables writes "CHECKPOINT <number>" after the tables, just before the checksum line (so the checksum covers it too). readCheckpoint in main.cpp reads it back from the second to last line. Files from before v0.12 count as checkpoint 0.
+- The log now starts with "0 CHECKPOINT <number>", the save it starts after. It is numbered 0 and written straight to the file (writeCheckpoint), so it does not count as a change. open() and clear() start the log over with this line.
+- This fixes the v0.9 known limitation. If IronDB crashed after a save finished but before the log was emptied, recovery redid those changes a second time (an inserted row showed up twice). Now recover() compares the numbers: if the log's checkpoint is older than the data file's, the changes are already saved, so nothing is redone. A log with no CHECKPOINT line (from before v0.12) is replayed like before.
+- The checkpoint is only moved forward (setCheckpoint) after the save, checksum and backup all worked. When the backup is loaded, the checkpoint comes from the backup.
+- CHECKPOINT lines are left out when the log is added to the history, because they only matter to the log.
+- Added compaction: menu option 14. Compact History. You pick a restore point, and compactTo replays the history up to it (replay now also returns stopIndex, where it stopped). Then it writes a new history: one transaction with SNAPSHOT, a CREATE and INSERTs for the tables at that point, and the same COMMIT line (so the time stays the same), followed by every entry after that point.
+- SNAPSHOT is a new entry. redo treats it like RESET (delete every table), and the restore list shows "(snapshot of everything up to here)". writeSnapshot (the starting history for an old database) now uses it too.
+- The old history is renamed to irondb.history.old before the new one is written, the same way the log is kept in irondb.wal.old, so a crash in the middle cannot lose it.
+- compactTo needs its own array of tables, but the size comes in as a parameter, so it uses new Table*[maxTables]{} and deletes it at the end.
+- Tested: checkpoint written and log started from it, clean restart, crash after a save but before the log was emptied (row not doubled), crash now, crash halfway through saving, compacting 7 points down to 5, restoring to the snapshot point, restoring to a point after it, cancel and invalid point, and an old v0.11 database with a leftover log that has no CHECKPOINT line.
+- Known limitation: if IronDB crashes inside clear(), after the log was added to the history but before the log was emptied, the history gets those entries twice. The data file is still right. The time between those two steps is very short.
+
 ## v0.11
 
 - Added point-in-time restore: menu option 13. Restore to Time.

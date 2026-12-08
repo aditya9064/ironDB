@@ -2,6 +2,10 @@
 
 A small database project I'm building in C++ to learn how databases work.
 
+## v0.12
+
+Every save now gets a number, called a checkpoint, which is written into `irondb.db`. The log's first line says which save it starts after. If IronDB crashes after a save finished but before the log was emptied, the log is older than the data file, so IronDB knows those changes are already saved and does not redo them a second time. The history can also be made smaller now: pick 14. Compact History and choose a restore point. Every point up to it is merged into one snapshot of the tables, so the file is smaller and restores do not have to replay everything from the very start.
+
 ## v0.11
 
 You can now go back in time. Pick 13. Restore to Time to see a list of restore points, one for every commit, with the date and time it happened and what it changed. Pick one and IronDB puts every table back exactly how it was right after that commit. This works because the log is no longer thrown away when you save. Its entries are added to `irondb.history` first, which keeps every committed change from the start. A restore is itself one more commit in the history, so you can undo a restore by restoring to the point just before it.
@@ -48,4 +52,4 @@ cmake --build build
 ./build/IronDB
 ```
 
-Next up: checkpoints, so the history does not have to be replayed from the very start, and it can be made smaller.
+That finishes "Indestructible IronDB": crash recovery, checksums, point-in-time restore, and checkpoints.

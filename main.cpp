@@ -8,6 +8,7 @@ Last Modified: 2026-12-07
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <sstream>
 #include <string>
 #include "Checksum.h"
 #include "Table.h"
@@ -104,8 +105,29 @@ bool copyFile(const string& from, const string& to) {
     return !out.fail();
 }
 
-// Saves every table to DATA_FILE. The first line is the number of tables,
-// and the last line is the checksum of everything above it.
+// Reads the save number from a save file. It is on the line just before the
+// checksum: "CHECKPOINT <number>". Returns 0 for files from before v0.12.
+int readCheckpoint(const string& fileName) {
+    ifstream in(fileName);
+    string line;
+    string lineBefore;
+    string lastLine;
+    while (getline(in, line)) {
+        lineBefore = lastLine;
+        lastLine = line;
+    }
+    stringstream words(lineBefore);
+    string word;
+    int number{0};
+    if (words >> word >> number && word == "CHECKPOINT") {
+        return number;
+    }
+    return 0;
+}
+
+// Saves every table to DATA_FILE. The first line is the number of tables.
+// After the tables comes the save number (the checkpoint), and the last line
+// is the checksum of everything above it.
 // Once the save works:
 //   1. DATA_FILE is copied to BACKUP_FILE, so there is always a copy of the
 //      last save that finished. If a later save crashes halfway, the backup
@@ -133,6 +155,10 @@ void saveTables(Table* tables[], int count, WriteAheadLog& log, bool crashHalfwa
         out.flush();
         crash("IronDB stopped halfway through saving.");
     }
+    // Every save gets the next number. The log uses it to tell which
+    // changes are already in this file.
+    int nextCheckpoint{log.getCheckpoint() + 1};
+    out << "CHECKPOINT " << nextCheckpoint << endl;
     out.close();
     if (!out) {
         cout << "Something went wrong while saving. The log was kept.\n";
@@ -147,6 +173,7 @@ void saveTables(Table* tables[], int count, WriteAheadLog& log, bool crashHalfwa
     if (!copyFile(DATA_FILE, BACKUP_FILE)) {
         cout << "Warning: could not update the backup " << BACKUP_FILE << ".\n";
     }
+    log.setCheckpoint(nextCheckpoint);
     log.clear();
     cout << "Saved " << count << " table(s) to " << DATA_FILE << ".\n";
 }
@@ -245,6 +272,10 @@ int main() {
     Table* tables[MAX_TABLES]{};
     bool damaged{false};
     int tableCount{loadTables(tables, DATA_FILE, damaged)};
+    int checkpoint{0}; // The save number of the file the tables came from.
+    if (!damaged) {
+        checkpoint = readCheckpoint(DATA_FILE);
+    }
 
     // A damaged data file means a save crashed halfway. Throw away the half
     // that loaded and use the backup of the last save that finished instead.
@@ -264,6 +295,7 @@ int main() {
                 deleteTables(tables, tableCount);
             } else {
                 cout << "Loaded " << tableCount << " table(s) from the backup " << BACKUP_FILE << ".\n";
+                checkpoint = readCheckpoint(BACKUP_FILE);
             }
         } else {
             // No save ever finished, so the log has every change from the start.
@@ -275,6 +307,7 @@ int main() {
 
     // Redo the committed changes that were in the log when IronDB crashed.
     WriteAheadLog log(LOG_FILE, HISTORY_FILE);
+    log.setCheckpoint(checkpoint);
 
     // The history needs a starting point. If there is no history yet (a
     // database from before v0.11), it starts with the tables loaded now.
@@ -301,7 +334,7 @@ int main() {
     int choice{-1};
     while (choice != 0) {
         cout << "\n====================\n";
-        cout << "    IRONDB v0.11\n";
+        cout << "    IRONDB v0.12\n";
         cout << "====================\n";
         if (transaction.isActive()) {
             cout << "[Transaction open: " << transaction.getChangeCount() << " change(s) not committed]\n";
@@ -319,6 +352,7 @@ int main() {
         cout << "11. Show Log\n";
         cout << "12. Crash (test)\n";
         cout << "13. Restore to Time\n";
+        cout << "14. Compact History\n";
         cout << "0. Exit" << endl; // force buffer flush
 
         cout << "Enter your choice: ";
@@ -565,6 +599,43 @@ int main() {
                 tableCount = restoredCount;
                 cout << "Restored to point " << point << " (" << tableCount << " table(s)).\n";
                 saveTables(tables, tableCount, log);
+                break;
+            }
+
+            case 14: {
+                if (transaction.isActive()) {
+                    cout << "A transaction is open. Commit (9) or roll back (10) first.\n";
+                    break;
+                }
+                // Save first, so every change made so far is in the history.
+                saveTables(tables, tableCount, log);
+                cout << "Restore points:\n";
+                int points{log.listRestorePoints()};
+                if (points == 0) {
+                    cout << "There are no restore points yet.\n";
+                    break;
+                }
+                cout << "Every restore point up to the one you pick is merged into one snapshot.\n";
+                cout << "You can still restore to that point and every point after it.\n";
+                cout << "Compact up to which point? (0 to cancel): ";
+                int point{0};
+                if (!readInt(point) || point == 0) {
+                    cout << "Compaction cancelled.\n";
+                    break;
+                }
+                if (point < 0 || point > points) {
+                    cout << "Invalid restore point.\n";
+                    break;
+                }
+                int entriesBefore{0};
+                int entriesAfter{0};
+                if (log.compactTo(point, MAX_TABLES, entriesBefore, entriesAfter)) {
+                    cout << "History compacted from " << entriesBefore << " to " << entriesAfter
+                         << " entries. Restore points left: " << points - point + 1 << ".\n";
+                    cout << "The old history was kept in " << HISTORY_FILE << ".old.\n";
+                } else {
+                    cout << "Could not compact the history. Nothing was changed.\n";
+                }
                 break;
             }
 
