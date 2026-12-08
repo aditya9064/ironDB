@@ -1,5 +1,18 @@
 # Notes
 
+## v0.11
+
+- Added point-in-time restore: menu option 13. Restore to Time.
+- The idea is "log archiving": before the log is emptied (WriteAheadLog::clear), every entry is added to the end of irondb.history. The history is never emptied, so it has every committed change since the start. Leftover entries from a crash are added to it too (in open()), before they are moved to irondb.wal.old.
+- COMMIT entries now save the time: "COMMIT 1796688000". time(nullptr) from <ctime> gives the seconds since 1970. To show it, localtime and strftime turn it into "2026-12-07 20:15:02". Old COMMITs with no time show "(time unknown)".
+- A restore point is a COMMIT that ends a transaction. listRestorePoints prints them all with the time and the first change. Rolled back and unfinished transactions are not restore points.
+- To restore, the history is replayed from the start into a new, empty array of tables, and it stops right after the commit you picked. This uses the same code as crash recovery, so I moved the loop out of recover() into replay(), which takes how many commits to stop after (0 means all of them). The counts it returns are in a small struct, ReplayResult.
+- readEntries reads a file into a string array (count first, then fill). recover, listRestorePoints and restoreTo all use it.
+- The restore itself is written to the log first, like every other change: BEGIN, RESET, a CREATE and INSERTs for the restored tables, COMMIT. RESET is a new entry that deletes every table. Because the restore is a normal transaction, a crash in the middle is recovered like any other, and the history stays correct. You can even undo a restore by picking the point before it.
+- A database from before v0.11 has no history, so its data would be missing from the start of the history. On startup, if there is no irondb.history and there are tables, writeSnapshot writes them into the history as the first transaction. It points the log's ofstream at the history file for a moment, because the log file is not open yet, so the normal log functions can be used.
+- Tested: no restore points yet, starting the history for an old database, a rolled back transaction left out of the list, restoring to an earlier point, restart after a restore, undoing a restore, cancel and invalid point, a crash with a committed change (it shows up as a restore point), a crash right after a restore was logged, and a crash halfway through saving.
+- Known limitations: the history grows forever, and every restore replays it from the very start. Checkpoints (next) can fix both. Restore points are picked from a list instead of typing a time.
+
 ## v0.10
 
 - Added checksums. New Checksum.h / Checksum.cpp with three functions: checksumOf, addChecksum and checkFile.

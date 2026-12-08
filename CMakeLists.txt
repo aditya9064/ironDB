@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(IronDB VERSION 0.10 LANGUAGES CXX)
+project(IronDB VERSION 0.11 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_executable(IronDB main.cpp Table.cpp Column.cpp Transaction.cpp WriteAheadLog.cpp Checksum.cpp)

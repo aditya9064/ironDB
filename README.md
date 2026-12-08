@@ -2,6 +2,10 @@
 
 A small database project I'm building in C++ to learn how databases work.
 
+## v0.11
+
+You can now go back in time. Pick 13. Restore to Time to see a list of restore points, one for every commit, with the date and time it happened and what it changed. Pick one and IronDB puts every table back exactly how it was right after that commit. This works because the log is no longer thrown away when you save. Its entries are added to `irondb.history` first, which keeps every committed change from the start. A restore is itself one more commit in the history, so you can undo a restore by restoring to the point just before it.
+
 ## v0.10
 
 IronDB can now tell when its save file was damaged or edited by hand. Every save ends with a `CHECKSUM` line, which is a number worked out from every character in the file. When IronDB starts, it works the number out again. If even one character changed, the numbers do not match, so IronDB does not trust the file. It loads the backup and replays the log instead, the same way it recovers from a crash. The bad file is kept in `irondb.db.damaged` so you can look at it.
@@ -44,4 +48,4 @@ cmake --build build
 ./build/IronDB
 ```
 
-Next up: point-in-time restore, so you can roll the database back to how it was at an earlier time.
+Next up: checkpoints, so the history does not have to be replayed from the very start, and it can be made smaller.

@@ -10,3 +10,4 @@
 /irondb.wal.old
 /irondb.db.bak
 /irondb.db.damaged
+/irondb.history

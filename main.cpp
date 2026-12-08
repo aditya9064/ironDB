@@ -20,6 +20,7 @@ const string DATA_FILE{"irondb.db"};
 const string LOG_FILE{"irondb.wal"};
 const string BACKUP_FILE{"irondb.db.bak"};
 const string DAMAGED_FILE{"irondb.db.damaged"};
+const string HISTORY_FILE{"irondb.history"};
 
 // Keeps asking until the user enters a number. Returns false if input ends.
 bool readInt(int& value) {
@@ -273,7 +274,15 @@ int main() {
     }
 
     // Redo the committed changes that were in the log when IronDB crashed.
-    WriteAheadLog log(LOG_FILE);
+    WriteAheadLog log(LOG_FILE, HISTORY_FILE);
+
+    // The history needs a starting point. If there is no history yet (a
+    // database from before v0.11), it starts with the tables loaded now.
+    if (!fileExists(HISTORY_FILE) && tableCount > 0) {
+        log.writeSnapshot(tables, tableCount);
+        cout << "Started the history in " << HISTORY_FILE << " with the tables there are now.\n";
+    }
+
     int leftover{log.recover(tables, tableCount, MAX_TABLES)};
     log.open();
     if (leftover > 0) {
@@ -292,7 +301,7 @@ int main() {
     int choice{-1};
     while (choice != 0) {
         cout << "\n====================\n";
-        cout << "    IRONDB v0.10\n";
+        cout << "    IRONDB v0.11\n";
         cout << "====================\n";
         if (transaction.isActive()) {
             cout << "[Transaction open: " << transaction.getChangeCount() << " change(s) not committed]\n";
@@ -309,6 +318,7 @@ int main() {
         cout << "10. Rollback\n";
         cout << "11. Show Log\n";
         cout << "12. Crash (test)\n";
+        cout << "13. Restore to Time\n";
         cout << "0. Exit" << endl; // force buffer flush
 
         cout << "Enter your choice: ";
@@ -507,6 +517,54 @@ int main() {
                 } else {
                     cout << "Invalid crash type.\n";
                 }
+                break;
+            }
+
+            case 13: {
+                // Same rule as Save: a restore cannot happen in the middle of a transaction.
+                if (transaction.isActive()) {
+                    cout << "A transaction is open. Commit (9) or roll back (10) first.\n";
+                    break;
+                }
+                // Save first, so every change made so far is in the history.
+                saveTables(tables, tableCount, log);
+                cout << "Restore points (how the database was right after each commit):\n";
+                int points{log.listRestorePoints()};
+                if (points == 0) {
+                    cout << "There are no restore points yet.\n";
+                    break;
+                }
+                cout << "Pick a restore point (0 to cancel): ";
+                int point{0};
+                if (!readInt(point) || point == 0) {
+                    cout << "Restore cancelled.\n";
+                    break;
+                }
+                if (point < 0 || point > points) {
+                    cout << "Invalid restore point.\n";
+                    break;
+                }
+
+                // Rebuild the tables from the history in a separate array.
+                Table* restored[MAX_TABLES]{};
+                int restoredCount{0};
+                log.restoreTo(point, restored, restoredCount, MAX_TABLES);
+
+                // Write-ahead: the whole restore goes in the log first, as one
+                // transaction that deletes every table and creates the restored ones.
+                log.logBegin();
+                log.logReset();
+                log.logTables(restored, restoredCount);
+                log.logCommit();
+
+                // Swap the restored tables in for the current ones.
+                deleteTables(tables, tableCount);
+                for (int i = 0; i < restoredCount; i++) {
+                    tables[i] = restored[i];
+                }
+                tableCount = restoredCount;
+                cout << "Restored to point " << point << " (" << tableCount << " table(s)).\n";
+                saveTables(tables, tableCount, log);
                 break;
             }
 
