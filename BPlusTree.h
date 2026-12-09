@@ -23,7 +23,8 @@ const int MAX_KEYS{4};
 
 // Compares two column values the way the index orders them. Returns -1, 0 or 1.
 // Two values that both look like numbers are compared as numbers, so 9 comes
-// before 10. Anything else is compared as text.
+// before 10. Anything else is compared as text, and every number is put before
+// every word, so the order can never contradict itself (see NOTES.md).
 int compareKeys(const std::string& a, const std::string& b);
 
 class BPlusNode {
