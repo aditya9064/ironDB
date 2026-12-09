@@ -1,7 +1,7 @@
 /** Course: CSC2210
 Instructor: Dr. Ukegbu 
-Last Modifier: Liam Salas 
-Last Modified: 2026-12-06
+Last Modifier: Liam Salas, Koushik Cherukuri
+Last Modified: 2026-12-08
 **/
 
 #include "Table.h"
@@ -38,6 +38,26 @@ string Table::getColumnName(int index) const {
         return "";
     }
     return columns[index].getName();
+}
+
+// Returns the position of a column, or -1 if there is no column with that name.
+// An index is asked for by column name, so it needs a way to turn that into a number.
+int Table::findColumn(const string& columnName) const {
+    for (int i = 0; i < columnCount; i++) {
+        if (columns[i].getName() == columnName) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// Returns one single value. copyRow copies the whole row, which is wasteful
+// when an index only needs the value in one column.
+string Table::getValue(int row, int column) const {
+    if (row < 0 || row >= rowCount || column < 0 || column >= columnCount) {
+        return "";
+    }
+    return columns[column].getValue(row);
 }
 
 void Table::insertRow(const string* rowValues) {
