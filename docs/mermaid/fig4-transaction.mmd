@@ -1,8 +1,0 @@
-stateDiagram-v2
-    [*] --> NoTransaction
-    NoTransaction --> Open : 8. Begin Transaction
-    Open --> Open : insert, update or delete<br/>records an undo entry
-    Open --> NoTransaction : 9. Commit<br/>log COMMIT, then save
-    Open --> NoTransaction : 10. Rollback<br/>undo backwards, log ROLLBACK
-    Open --> NoTransaction : 0. Exit (roll back first)
-    NoTransaction --> [*]

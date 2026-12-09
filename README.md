@@ -287,7 +287,6 @@ Checksum.h / .cpp        checksumOf, addChecksum and checkFile
 BPlusTree.h / .cpp       BPlusNode and BPlusTree: the index
 NOTES.md                 The engineering notes for each version
 README.md                This document
-docs/mermaid/            The Mermaid source of each figure
 docs/images/             The figures as PNG files
 ```
 
