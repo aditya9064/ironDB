@@ -58,4 +58,3 @@ classDiagram
     Transaction ..> Table : undoes changes in
     WriteAheadLog ..> Table : redoes changes in
     BPlusTree "1" *-- "many" BPlusNode : owns every
-    BPlusTree ..> Table : reads values from

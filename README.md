@@ -12,7 +12,7 @@ known issues, and the version history.
 ### 1.2 Scope
 
 This document applies to version 0.13 of the software. The document includes the design of the storage, the
-crash recovery, and the index. The document does not include the course report.
+crash recovery, and the index. The document does not include the content of the course submission.
 
 ### 1.3 Applicable persons
 
@@ -46,8 +46,8 @@ This document is for these persons:
 | Figure | Title | Section |
 |---|---|---|
 | Figure 1 | Components and files | 3.1 |
-| Figure 2 | Startup and crash recovery | 3.6 |
-| Figure 3 | Save procedure | 3.5 |
+| Figure 2 | Save procedure | 3.5 |
+| Figure 3 | Startup and crash recovery | 3.6 |
 | Figure 4 | Transaction states | 3.7 |
 | Figure 5 | A B+ tree with 13 values | 3.11 |
 | Figure 6 | The chain of leaves | 3.11 |
@@ -102,15 +102,15 @@ ends with the checkpoint line and the checksum line.
 
 ```
 1
-students 3 5
-name major gpa
-Koushik SWE 3.9
-Liam CS 3.5
-Khushal CS 3.5
-Aditya SWE 3.1
-Diego EE 3.2
+items 3 5
+code kind score
+w1 alpha 3.9
+w2 beta 3.5
+w3 beta 3.5
+w4 alpha 3.1
+w5 gamma 3.2
 CHECKPOINT 5
-CHECKSUM 478994
+CHECKSUM 402095
 ```
 
 ### 3.4 The write-ahead log
@@ -120,31 +120,38 @@ log starts after. A change that a person makes outside a transaction gets a BEGI
 Therefore every change in the log is part of a transaction. A COMMIT entry also holds the time in seconds
 since 1970.
 
+This example is the `irondb.wal` file after the crash of section 7.4.
+
 ```
-0 CHECKPOINT 1
+0 CHECKPOINT 3
 1 BEGIN
-2 INSERT students Diego EE 3.2
-3 COMMIT 1796788503
+2 INSERT items w5 gamma 3.2
+3 COMMIT 1796789283
 ```
 
 The entry types are BEGIN, COMMIT, ROLLBACK, CREATE, INSERT, UPDATE, DELETE, RESET and SNAPSHOT.
 
 ### 3.5 Save procedure
 
-Figure 3 gives the save procedure. The order of the steps is important. The checksum goes on last. Therefore a
-save that stopped early has no checksum line, and the next start does not trust that file.
+Figure 2 gives the save procedure. The order of the steps is important. A save that stopped early holds fewer
+tables than its own first line says, or it stops in the middle of a row. Therefore the loader finds the end of
+the file too early and refuses the file. The backup of the last save that finished is still correct.
 
-![Figure 3. Save procedure](docs/images/fig3-save.png)
+The checksum goes on last, after the tables and after the checkpoint line. Therefore the checksum covers all of
+them.
 
-*Figure 3. Save procedure. The log goes to the history before the software empties the log.*
+![Figure 2. Save procedure](docs/images/fig2-save.png)
+
+*Figure 2. Save procedure. The log goes to the history before the software empties the log.*
 
 ### 3.6 Startup and crash recovery
 
-Figure 2 gives the procedure at the start of the program.
+Figure 3 gives the procedure at the start of the program. A data file with no CHECKSUM line still loads. The
+software gives a note that it could not examine the file (see KI-02).
 
-![Figure 2. Startup and crash recovery](docs/images/fig2-startup.png)
+![Figure 3. Startup and crash recovery](docs/images/fig3-startup.png)
 
-*Figure 2. Startup and crash recovery. The software loads the backup if the data file is not correct.*
+*Figure 3. Startup and crash recovery. The software loads the backup if the data file is not correct.*
 
 The `WriteAheadLog::recover()` method reads the log two times. The first time counts the entries. The second time
 puts the entries in an array. Then the method examines the array from the first entry to the last entry. The
@@ -171,7 +178,9 @@ Without the position, the text "SE" and the text "ES" give the same result. The 
 with the modulo operator.
 
 The `checkFile()` function calculates the checksum of a file again and compares the two numbers. The function
-gives one of three results: `CHECKSUM_OK`, `CHECKSUM_MISSING` or `CHECKSUM_WRONG`.
+gives one of three results: `CHECKSUM_OK`, `CHECKSUM_MISSING` or `CHECKSUM_WRONG`. A result of `CHECKSUM_WRONG`
+makes the software use the backup. A result of `CHECKSUM_MISSING` does not. A file from before v0.10 has no
+checksum line, thus the software loads it and gives a note (see KI-02).
 
 ### 3.9 Checkpoints
 
@@ -212,7 +221,12 @@ and then follows the chain. The search does not go back up to a parent.
 
 ![Figure 6. The chain of leaves](docs/images/fig6-leaf-chain.png)
 
-*Figure 6. The chain of leaves. A search for the values from 40 to 90 reads the two green leaves.*
+*Figure 6. The chain of leaves. The green leaves hold the values from 40 to 90.*
+
+The search for the values from 40 to 90 visits five nodes, and the listing in section 7.3 gives this quantity.
+The search goes down to the leaf `10 20 30` first, because the signpost 40 in the root belongs to a row with a
+higher number than the row that the search starts from. Then the search follows the chain through the three
+leaves after it. The search stops at the value 100.
 
 Each node holds its keys in an array with one spare position. Therefore a node can hold one key too many for a
 short time. The software puts the new key in the node first. Then the software splits the node. Figure 7 gives a
@@ -240,7 +254,7 @@ not correct.
 
 ### 3.12 Class responsibilities
 
-| Class | Function |
+| Item | Function |
 |---|---|
 | `Column` | Holds the values of one column in an array that grows. |
 | `Table` | Holds an array of `Column` objects. Gives the row operations and writes itself to the save file. |
@@ -293,7 +307,9 @@ irondb.history.old   The history before the last compaction
 
 Aditya Miriyala, Liam Salas, Khushal Lingamaneni, Koushik Cherukuri.
 
-The table comes from the commit history and from the `Last Modifier` line of each file.
+The table comes from the commit history and from the `Last Modifier` line of each file. The two sources do not
+agree about `Transaction.h` and `Transaction.cpp`: the header gives L. Salas, and the commit for v0.6 is from
+K. Lingamaneni. The table follows the commit history. The team must confirm this row.
 
 | Author | Version | Responsibility | Applicable files |
 |---|---|---|---|
@@ -339,7 +355,10 @@ cmake -S . -B build -G "MinGW Makefiles" \
 
 ### 6.3 Procedure with one compiler command
 
+A new clone has no `build` folder, thus you must make it first.
+
 ```bash
+mkdir -p build
 g++ -std=c++20 main.cpp BPlusTree.cpp Table.cpp Column.cpp Transaction.cpp \
     WriteAheadLog.cpp Checksum.cpp -o build/IronDB
 ```
@@ -384,38 +403,42 @@ that are not committed.
 | 18. Speed Test | Compares a search with an index and a search with no index. |
 | 0. Exit | Saves and closes. An open transaction is undone first. |
 
-The listings in the sections that follow are the output of the program. The repeated menu is removed from each
-listing.
+Each listing in the sections that follow is one session with the program. The lines that you type are shown
+after the prompt that asks for them. The menu itself repeats after every option, and it is removed from the
+listings.
 
 ### 7.2 Example: make a table and save it
 
+This session makes a table, puts four rows in it, saves, and prints the table. The listing gives the first row
+only. The other three rows use the same option.
+
 ```
 Enter your choice: 1
-Table name: students
+Table name: items
 Number of columns: 3
-Column 1 name: name
-Column 2 name: major
-Column 3 name: gpa
-Created table students.
+Column 1 name: code
+Column 2 name: kind
+Column 3 name: score
+Created table items.
 
 Enter your choice: 2
-Table name: students
-name: Koushik
-major: SWE
-gpa: 3.9
+Table name: items
+code: w1
+kind: alpha
+score: 3.9
 Row added.
 
 Enter your choice: 6
 Saved 1 table(s) to irondb.db.
 
 Enter your choice: 3
-Table name: students
-Table: students
-row | name | major | gpa
-0 | Koushik | SWE | 3.9
-1 | Liam | CS | 3.5
-2 | Khushal | CS | 3.5
-3 | Aditya | SWE | 3.1
+Table name: items
+Table: items
+row | code | kind | score
+0 | w1 | alpha | 3.9
+1 | w2 | beta | 3.5
+2 | w3 | beta | 3.5
+3 | w4 | alpha | 3.1
 ```
 
 ### 7.3 Example: an index and a search
@@ -458,15 +481,15 @@ If the column has no index, the software reads every row and gives a message.
 
 ```
 Enter your choice: 16
-Table name: students
-Column name: major
+Table name: items
+Column name: kind
 1. equals
 2. between
 Pick a search: 1
-Value: CS
-There is no index on students.major, so all 4 row(s) were checked. Build one with 15.
-row 1 | Liam | CS | 3.5
-row 2 | Khushal | CS | 3.5
+Value: beta
+There is no index on items.kind, so all 4 row(s) were checked. Build one with 15.
+row 1 | w2 | beta | 3.5
+row 2 | w3 | beta | 3.5
 2 row(s) found.
 ```
 
@@ -476,10 +499,10 @@ First, add a row and then stop the software with option 12.
 
 ```
 Enter your choice: 2
-Table name: students
-name: Diego
-major: EE
-gpa: 3.2
+Table name: items
+code: w5
+kind: gamma
+score: 3.2
 Row added.
 
 Enter your choice: 12
@@ -503,17 +526,17 @@ Saved 1 table(s) to irondb.db.
 Recovery finished.
 
 Enter your choice: 3
-Table name: students
-Table: students
-row | name | major | gpa
-0 | Koushik | SWE | 3.9
-1 | Liam | CS | 3.5
-2 | Khushal | CS | 3.5
-3 | Aditya | SWE | 3.1
-4 | Diego | EE | 3.2
+Table name: items
+Table: items
+row | code | kind | score
+0 | w1 | alpha | 3.9
+1 | w2 | beta | 3.5
+2 | w3 | beta | 3.5
+3 | w4 | alpha | 3.1
+4 | w5 | gamma | 3.2
 ```
 
-The row of Diego is in the table again.
+The row `w5` is in the table again.
 
 ### 7.5 Example: the speed test
 
@@ -537,7 +560,7 @@ The temporary table and its index were deleted.
 ```
 
 The two searches must find the same quantity of rows. If the quantity is different, one of the two searches is
-not correct and the times have no value. The team built this software with no optimisation, thus a different
+not correct and the times have no value. The team built this software with no optimization, thus a different
 build gives smaller times. The difference between the two times is the result of the test.
 
 ## 8. Design evaluation
