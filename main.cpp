@@ -386,7 +386,7 @@ int main() {
     int choice{-1};
     while (choice != 0) {
         cout << "\n====================\n";
-        cout << "    IRONDB v0.12\n";
+        cout << "    IRONDB v0.13\n";
         cout << "====================\n";
         if (transaction.isActive()) {
             cout << "[Transaction open: " << transaction.getChangeCount() << " change(s) not committed]\n";

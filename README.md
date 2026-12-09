@@ -2,6 +2,12 @@
 
 A small database project I'm building in C++ to learn how databases work.
 
+## v0.13
+
+Looking for a value no longer means reading every row. Pick 15. Create Index, give a table and a column, and IronDB builds a B+ tree index on it: a sorted tree that remembers which row each value is in. Then 16. Find (index) searches it, either for one exact value or for everything between two values, and tells you how many nodes it had to look at. With no index on that column it falls back to checking every row and says so, so you can see the difference. 17. Show Index draws the tree one level at a time and checks that it still follows all its own rules. 18. Speed Test makes a throwaway table of 100,000 random numbers and runs the same 1,000 lookups both ways, so you can watch the index win by a mile.
+
+An index remembers row numbers, and row numbers are just positions, so changing a table moves them. For now an index on a table you change is thrown away with a message, and you build it again with 15. Keeping indexes in step with every change, and saving them so they survive a crash, is v0.14.
+
 ## v0.12
 
 Every save now gets a number, called a checkpoint, which is written into `irondb.db`. The log's first line says which save it starts after. If IronDB crashes after a save finished but before the log was emptied, the log is older than the data file, so IronDB knows those changes are already saved and does not redo them a second time. The history can also be made smaller now: pick 14. Compact History and choose a restore point. Every point up to it is merged into one snapshot of the tables, so the file is smaller and restores do not have to replay everything from the very start.
