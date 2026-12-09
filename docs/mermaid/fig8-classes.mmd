@@ -1,0 +1,61 @@
+classDiagram
+    class Table {
+        +getName() string
+        +getRowCount() int
+        +findColumn(name) int
+        +getValue(row, column) string
+        +insertRow(values)
+        +updateRow(row, values) bool
+        +deleteRow(row) bool
+        +insertRowAt(row, values) bool
+        +copyRow(row) string array
+        +save(out)
+    }
+    class Column {
+        +setName(name)
+        +addValue(value)
+        +setValue(index, value) bool
+        +removeValue(index) bool
+        +insertValueAt(index, value) bool
+        +getValue(index) string
+    }
+    class Transaction {
+        +begin()
+        +isActive() bool
+        +recordInsert(table)
+        +recordUpdate(table, row)
+        +recordDelete(table, row)
+        +commit()
+        +rollback(tables, count)
+    }
+    class WriteAheadLog {
+        +recover(tables, count, max) int
+        +open() int
+        +logBegin()
+        +logCommit()
+        +logInsert(table, values)
+        +listRestorePoints() int
+        +restoreTo(point, tables, count, max)
+        +compactTo(point, max, before, after) bool
+        +clear()
+    }
+    class BPlusTree {
+        +insert(key, row)
+        +findEqual(key, out, max) int
+        +findRange(low, high, out, max) int
+        +print()
+        +validate() bool
+    }
+    class BPlusNode {
+        +bool isLeaf
+        +int keyCount
+        +string* keys
+        +int* rows
+        +BPlusNode** children
+        +BPlusNode* next
+    }
+    Table "1" *-- "many" Column : owns an array of
+    Transaction ..> Table : undoes changes in
+    WriteAheadLog ..> Table : redoes changes in
+    BPlusTree "1" *-- "many" BPlusNode : owns every
+    BPlusTree ..> Table : reads values from
