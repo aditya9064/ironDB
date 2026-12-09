@@ -165,29 +165,134 @@ BPlusNode* BPlusTree::findLeaf(const string& key, int row) {
     return node;
 }
 
-bool BPlusTree::insert(const string& key, int row) {
+void BPlusTree::insert(const string& key, int row) {
+    nodesVisited = 0;
     if (root == nullptr) {
         root = new BPlusNode(true);
     }
-    nodesVisited = 0;
-    BPlusNode* leaf{findLeaf(key, row)};
-    // Splitting is not written yet, so a full leaf has to say no for now.
-    if (leaf->keyCount >= MAX_KEYS) {
+    string upKey;
+    int upRow{-1};
+    BPlusNode* newNode{nullptr};
+    if (insertInto(root, key, row, upKey, upRow, newNode)) {
+        // The root split, so the tree gets one level taller. This is the only
+        // way a B+ tree grows down, which is why every leaf stays at the same
+        // depth no matter what order the values came in.
+        BPlusNode* newRoot{new BPlusNode(false)};
+        newRoot->keys[0] = upKey;
+        newRoot->rows[0] = upRow;
+        newRoot->keyCount = 1;
+        newRoot->children[0] = root;
+        newRoot->children[1] = newNode;
+        root = newRoot;
+    }
+    entryCount++;
+}
+
+// Puts one entry in the subtree under node. Returns true when node had to be
+// split, and then upKey, upRow and newNode describe the key that has to move
+// up into the parent and the new half that goes with it.
+bool BPlusTree::insertInto(BPlusNode* node, const string& key, int row,
+                           string& upKey, int& upRow, BPlusNode*& newNode) {
+    nodesVisited++;
+    if (node->isLeaf) {
+        // Slide every later entry up one spot so the keys stay sorted. The
+        // spare slot is what lets the leaf hold one key too many for a moment.
+        int at{node->keyCount};
+        while (at > 0 && compareEntries(key, row, node->keys[at - 1], node->rows[at - 1]) < 0) {
+            node->keys[at] = node->keys[at - 1];
+            node->rows[at] = node->rows[at - 1];
+            at--;
+        }
+        node->keys[at] = key;
+        node->rows[at] = row;
+        node->keyCount++;
+        if (node->keyCount > MAX_KEYS) {
+            splitLeaf(node, upKey, upRow, newNode);
+            return true;
+        }
         return false;
     }
-    // Make room by sliding every later entry up one spot, so the keys in the
-    // leaf stay sorted.
-    int at{leaf->keyCount};
-    while (at > 0 && compareEntries(key, row, leaf->keys[at - 1], leaf->rows[at - 1]) < 0) {
-        leaf->keys[at] = leaf->keys[at - 1];
-        leaf->rows[at] = leaf->rows[at - 1];
-        at--;
+
+    // Go down the first child whose signpost is already past (key, row).
+    int child{node->keyCount};
+    for (int i = 0; i < node->keyCount; i++) {
+        if (compareEntries(key, row, node->keys[i], node->rows[i]) < 0) {
+            child = i;
+            break;
+        }
     }
-    leaf->keys[at] = key;
-    leaf->rows[at] = row;
-    leaf->keyCount++;
-    entryCount++;
-    return true;
+    string childKey;
+    int childRow{-1};
+    BPlusNode* childNode{nullptr};
+    if (!insertInto(node->children[child], key, row, childKey, childRow, childNode)) {
+        return false;
+    }
+
+    // The child split. Its pushed up key becomes a new signpost here, and the
+    // new half becomes the child just to the right of it. Note the children
+    // move from i + 1, because child i stays where it is.
+    for (int i = node->keyCount; i > child; i--) {
+        node->keys[i] = node->keys[i - 1];
+        node->rows[i] = node->rows[i - 1];
+        node->children[i + 1] = node->children[i];
+    }
+    node->keys[child] = childKey;
+    node->rows[child] = childRow;
+    node->children[child + 1] = childNode;
+    node->keyCount++;
+    if (node->keyCount > MAX_KEYS) {
+        splitInternal(node, upKey, upRow, newNode);
+        return true;
+    }
+    return false;
+}
+
+// Splits a full leaf into two. The first key of the new right leaf is COPIED
+// up to the parent, because the leaf still holds the real entry.
+void BPlusTree::splitLeaf(BPlusNode* leaf, string& upKey, int& upRow, BPlusNode*& newNode) {
+    int leftCount{(leaf->keyCount + 1) / 2};
+    BPlusNode* right{new BPlusNode(true)};
+    for (int i = leftCount; i < leaf->keyCount; i++) {
+        right->keys[i - leftCount] = leaf->keys[i];
+        right->rows[i - leftCount] = leaf->rows[i];
+        leaf->keys[i] = "";
+        leaf->rows[i] = -1;
+    }
+    right->keyCount = leaf->keyCount - leftCount;
+    leaf->keyCount = leftCount;
+    // The new leaf goes into the chain right after the old one, so the leaves
+    // stay in sorted order from left to right.
+    right->next = leaf->next;
+    leaf->next = right;
+    upKey = right->keys[0];
+    upRow = right->rows[0];
+    newNode = right;
+}
+
+// Splits a full internal node. Here the middle key MOVES up instead of being
+// copied: an internal key is only a signpost, and the parent becomes the
+// signpost for the two halves.
+void BPlusTree::splitInternal(BPlusNode* node, string& upKey, int& upRow, BPlusNode*& newNode) {
+    int middle{node->keyCount / 2};
+    upKey = node->keys[middle];
+    upRow = node->rows[middle];
+    BPlusNode* right{new BPlusNode(false)};
+    for (int i = middle + 1; i < node->keyCount; i++) {
+        right->keys[i - middle - 1] = node->keys[i];
+        right->rows[i - middle - 1] = node->rows[i];
+        node->keys[i] = "";
+        node->rows[i] = -1;
+    }
+    // A node with n keys has n + 1 children, so the children run one past the keys.
+    for (int i = middle + 1; i <= node->keyCount; i++) {
+        right->children[i - middle - 1] = node->children[i];
+        node->children[i] = nullptr;
+    }
+    right->keyCount = node->keyCount - middle - 1;
+    node->keys[middle] = "";
+    node->rows[middle] = -1;
+    node->keyCount = middle;
+    newNode = right;
 }
 
 int BPlusTree::findEqual(const string& key, int* outRows, int maxOut) {

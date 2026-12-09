@@ -59,8 +59,8 @@ public:
     // index worth having, so it is shown to the user.
     int getNodesVisited() const;
 
-    // Adds one entry. Returns false if the node was full and could not take it.
-    bool insert(const std::string& key, int row);
+    // Adds one entry. A full node is split in two on the way back up.
+    void insert(const std::string& key, int row);
 
     // Puts the row numbers whose value equals key into outRows, in order, and
     // returns how many there were. Stops at maxOut.
@@ -77,6 +77,10 @@ private:
     // Walks from the root down to the leaf where (key, row) belongs. Counts
     // every node it passes through in nodesVisited.
     BPlusNode* findLeaf(const std::string& key, int row);
+    bool insertInto(BPlusNode* node, const std::string& key, int row,
+                    std::string& upKey, int& upRow, BPlusNode*& newNode);
+    void splitLeaf(BPlusNode* leaf, std::string& upKey, int& upRow, BPlusNode*& newNode);
+    void splitInternal(BPlusNode* node, std::string& upKey, int& upRow, BPlusNode*& newNode);
 };
 
 #endif
