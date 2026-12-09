@@ -326,3 +326,231 @@ int BPlusTree::findEqual(const string& key, int* outRows, int maxOut) {
     }
     return found;
 }
+
+// A range search starts the same way as an equals search and then just keeps
+// walking the chain of leaves. That is the whole reason the leaves are linked:
+// no going back up to the parent between leaves.
+int BPlusTree::findRange(const string& low, const string& high, int* outRows, int maxOut) {
+    nodesVisited = 0;
+    if (root == nullptr || compareKeys(low, high) > 0) {
+        return 0;
+    }
+    BPlusNode* leaf{findLeaf(low, -1)};
+    int found{0};
+    while (leaf != nullptr) {
+        for (int i = 0; i < leaf->keyCount; i++) {
+            if (compareKeys(leaf->keys[i], low) < 0) {
+                continue; // Still before the start of the range.
+            }
+            if (compareKeys(leaf->keys[i], high) > 0) {
+                return found; // Past the end, and the rest is even bigger.
+            }
+            if (found < maxOut) {
+                outRows[found] = leaf->rows[i];
+                found++;
+            }
+        }
+        leaf = leaf->next;
+        if (leaf != nullptr) {
+            nodesVisited++;
+        }
+    }
+    return found;
+}
+
+// Counts every node in a subtree, so print can make an array big enough to
+// hold one level of the tree.
+int BPlusTree::countNodes(BPlusNode* node) const {
+    if (node == nullptr) {
+        return 0;
+    }
+    int total{1};
+    if (!node->isLeaf) {
+        for (int i = 0; i <= node->keyCount; i++) {
+            total += countNodes(node->children[i]);
+        }
+    }
+    return total;
+}
+
+// Prints the tree one level at a time, so the shape of it is easy to see.
+// It keeps the nodes of the level it is printing in one array and fills a
+// second array with their children, then swaps them over.
+void BPlusTree::print() const {
+    cout << "Index on " << tableName << "." << columnName
+         << " (" << entryCount << " entries, up to " << MAX_KEYS << " keys per node)\n";
+    if (root == nullptr) {
+        cout << "(the index is empty)\n";
+        return;
+    }
+    int total{countNodes(root)};
+    BPlusNode** level{new BPlusNode*[total]};
+    BPlusNode** nextLevel{new BPlusNode*[total]};
+    level[0] = root;
+    int levelCount{1};
+    int depth{0};
+    while (levelCount > 0) {
+        cout << "Level " << depth << ":";
+        int nextCount{0};
+        for (int i = 0; i < levelCount; i++) {
+            cout << " [";
+            for (int k = 0; k < level[i]->keyCount; k++) {
+                if (k > 0) {
+                    cout << " ";
+                }
+                cout << level[i]->keys[k];
+            }
+            cout << "]";
+            if (!level[i]->isLeaf) {
+                for (int c = 0; c <= level[i]->keyCount; c++) {
+                    nextLevel[nextCount] = level[i]->children[c];
+                    nextCount++;
+                }
+            }
+        }
+        cout << "\n";
+        for (int i = 0; i < nextCount; i++) {
+            level[i] = nextLevel[i];
+        }
+        levelCount = nextCount;
+        depth++;
+    }
+    delete[] level;
+    delete[] nextLevel;
+}
+
+// Walks down the left edge to the first entry of a subtree.
+void BPlusTree::smallestEntry(BPlusNode* node, string& key, int& row) const {
+    while (!node->isLeaf) {
+        node = node->children[0];
+    }
+    key = node->keys[0];
+    row = node->rows[0];
+}
+
+// Walks down the right edge to the last entry of a subtree.
+void BPlusTree::largestEntry(BPlusNode* node, string& key, int& row) const {
+    while (!node->isLeaf) {
+        node = node->children[node->keyCount];
+    }
+    key = node->keys[node->keyCount - 1];
+    row = node->rows[node->keyCount - 1];
+}
+
+// Checks one node and everything under it. leafDepth starts at -1 and is set
+// by the first leaf that is reached, so every later leaf can be compared
+// against it. entries adds up how many entries the leaves hold.
+bool BPlusTree::checkNode(BPlusNode* node, int depth, int& leafDepth, int& entries, bool isRoot) const {
+    if (node->keyCount > MAX_KEYS) {
+        cout << "validate: a node has " << node->keyCount << " keys, more than " << MAX_KEYS << ".\n";
+        return false;
+    }
+    if (isRoot && node->keyCount < 1) {
+        cout << "validate: the root has no keys.\n";
+        return false;
+    }
+    // Every node except the root has to be at least half full. This is what
+    // keeps the tree short instead of a long thin chain of nearly empty nodes.
+    if (!isRoot && node->keyCount < MAX_KEYS / 2) {
+        cout << "validate: a node has only " << node->keyCount << " keys, fewer than "
+             << MAX_KEYS / 2 << ".\n";
+        return false;
+    }
+    for (int i = 1; i < node->keyCount; i++) {
+        if (compareEntries(node->keys[i - 1], node->rows[i - 1], node->keys[i], node->rows[i]) >= 0) {
+            cout << "validate: the keys in a node are not sorted (" << node->keys[i - 1]
+                 << " then " << node->keys[i] << ").\n";
+            return false;
+        }
+    }
+
+    if (node->isLeaf) {
+        if (leafDepth == -1) {
+            leafDepth = depth;
+        } else if (depth != leafDepth) {
+            cout << "validate: a leaf is at depth " << depth << " but another is at "
+                 << leafDepth << ".\n";
+            return false;
+        }
+        entries += node->keyCount;
+        return true;
+    }
+
+    for (int i = 0; i <= node->keyCount; i++) {
+        if (node->children[i] == nullptr) {
+            cout << "validate: an internal node is missing child " << i << ".\n";
+            return false;
+        }
+    }
+    // Each signpost has to really divide its two children, or the walk down
+    // would end up in the wrong leaf.
+    for (int i = 0; i < node->keyCount; i++) {
+        string edgeKey;
+        int edgeRow{-1};
+        largestEntry(node->children[i], edgeKey, edgeRow);
+        if (compareEntries(edgeKey, edgeRow, node->keys[i], node->rows[i]) >= 0) {
+            cout << "validate: the signpost " << node->keys[i] << " is not above everything to its left.\n";
+            return false;
+        }
+        smallestEntry(node->children[i + 1], edgeKey, edgeRow);
+        if (compareEntries(edgeKey, edgeRow, node->keys[i], node->rows[i]) < 0) {
+            cout << "validate: the signpost " << node->keys[i] << " is not below everything to its right.\n";
+            return false;
+        }
+    }
+    for (int i = 0; i <= node->keyCount; i++) {
+        if (!checkNode(node->children[i], depth + 1, leafDepth, entries, false)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Checks every rule the tree is supposed to follow. This is the test that is
+// run after the other tests, because a tree can give a right answer today and
+// still be built wrong.
+bool BPlusTree::validate() const {
+    if (root == nullptr) {
+        return entryCount == 0;
+    }
+    int leafDepth{-1};
+    int entries{0};
+    if (!checkNode(root, 0, leafDepth, entries, true)) {
+        return false;
+    }
+    if (entries != entryCount) {
+        cout << "validate: the leaves hold " << entries << " entries but the tree counted "
+             << entryCount << ".\n";
+        return false;
+    }
+    // Now the same check along the chain of leaves. Walking it has to give
+    // every entry exactly once, in sorted order.
+    BPlusNode* leaf{root};
+    while (!leaf->isLeaf) {
+        leaf = leaf->children[0];
+    }
+    int walked{0};
+    string lastKey;
+    int lastRow{-1};
+    bool first{true};
+    while (leaf != nullptr) {
+        for (int i = 0; i < leaf->keyCount; i++) {
+            if (!first && compareEntries(lastKey, lastRow, leaf->keys[i], leaf->rows[i]) >= 0) {
+                cout << "validate: the leaf chain is not sorted (" << lastKey << " then "
+                     << leaf->keys[i] << ").\n";
+                return false;
+            }
+            lastKey = leaf->keys[i];
+            lastRow = leaf->rows[i];
+            first = false;
+            walked++;
+        }
+        leaf = leaf->next;
+    }
+    if (walked != entryCount) {
+        cout << "validate: the leaf chain has " << walked << " entries but the tree counted "
+             << entryCount << ".\n";
+        return false;
+    }
+    return true;
+}

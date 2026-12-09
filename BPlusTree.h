@@ -66,6 +66,16 @@ public:
     // returns how many there were. Stops at maxOut.
     int findEqual(const std::string& key, int* outRows, int maxOut);
 
+    // Same thing for every value from low to high, both ends included.
+    int findRange(const std::string& low, const std::string& high, int* outRows, int maxOut);
+
+    // Prints the tree one level at a time.
+    void print() const;
+
+    // Checks every rule a B+ tree has to follow and says what is wrong if
+    // something is. Used after every test.
+    bool validate() const;
+
 private:
     BPlusNode* root{nullptr};
     std::string tableName;
@@ -81,6 +91,10 @@ private:
                     std::string& upKey, int& upRow, BPlusNode*& newNode);
     void splitLeaf(BPlusNode* leaf, std::string& upKey, int& upRow, BPlusNode*& newNode);
     void splitInternal(BPlusNode* node, std::string& upKey, int& upRow, BPlusNode*& newNode);
+    int countNodes(BPlusNode* node) const;
+    void smallestEntry(BPlusNode* node, std::string& key, int& row) const;
+    void largestEntry(BPlusNode* node, std::string& key, int& row) const;
+    bool checkNode(BPlusNode* node, int depth, int& leafDepth, int& entries, bool isRoot) const;
 };
 
 #endif
