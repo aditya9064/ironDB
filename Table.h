@@ -1,7 +1,7 @@
 /** Course: CSC2210
 Instructor: Dr. Ukegbu 
-Last Modifier: Liam Salas 
-Last Modified: 2026-12-06
+Last Modifier: Liam Salas, Koushik Cherukuri
+Last Modified: 2026-12-08
 **/
 
 #ifndef TABLE_H
@@ -22,6 +22,8 @@ public:
     int getColumnCount() const;
     int getRowCount() const;
     std::string getColumnName(int index) const;
+    int findColumn(const std::string& columnName) const;
+    std::string getValue(int row, int column) const;
     void insertRow(const std::string* rowValues);
     bool updateRow(int row, const std::string* rowValues);
     bool deleteRow(int row);

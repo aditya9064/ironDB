@@ -1,15 +1,17 @@
 /** Course: CSC2210
 Instructor: Dr. Ukegbu 
-Last Modifier: Liam Salas, Aditya Miriyala, Khushal Lingamaneni
-Last Modified: 2026-12-07
+Last Modifier: Liam Salas, Aditya Miriyala, Khushal Lingamaneni, Koushik Cherukuri
+Last Modified: 2026-12-08
 **/
 
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <sstream>
 #include <string>
+#include "BPlusTree.h"
 #include "Checksum.h"
 #include "Table.h"
 #include "Transaction.h"
@@ -17,6 +19,7 @@ Last Modified: 2026-12-07
 using namespace std;
 
 const int MAX_TABLES{10};
+const int MAX_INDEXES{10};
 const string DATA_FILE{"irondb.db"};
 const string LOG_FILE{"irondb.wal"};
 const string BACKUP_FILE{"irondb.db.bak"};
@@ -34,6 +37,52 @@ bool readInt(int& value) {
         cin.ignore(numeric_limits<streamsize>::max(), '\n'); // Skip the bad input.
     }
     return true;
+}
+
+// Finds the index on one column of one table, or nullptr if there is none.
+BPlusTree* findIndex(BPlusTree* indexes[], int count, const string& tableName,
+                     const string& columnName) {
+    for (int i = 0; i < count; i++) {
+        if (indexes[i]->getTableName() == tableName && indexes[i]->getColumnName() == columnName) {
+            return indexes[i];
+        }
+    }
+    return nullptr;
+}
+
+// Fills an index with every row of a table. An entry is the value in the
+// indexed column plus the row number it is in.
+void fillIndex(BPlusTree* index, const Table* table) {
+    int column{table->findColumn(index->getColumnName())};
+    if (column < 0) {
+        return;
+    }
+    for (int row = 0; row < table->getRowCount(); row++) {
+        index->insert(table->getValue(row, column), row);
+    }
+}
+
+// Throws away the indexes on one table. An empty name means every index.
+// An index stores row numbers, and rows are positions, so any insert, update,
+// delete, rollback or restore can make those numbers point at the wrong row.
+// In v0.13 the indexes do not follow changes yet, so dropping them is better
+// than giving a wrong answer. Keeping them in sync is the job of v0.14.
+void dropIndexes(BPlusTree* indexes[], int& count, const string& tableName) {
+    int kept{0};
+    for (int i = 0; i < count; i++) {
+        if (tableName.empty() || indexes[i]->getTableName() == tableName) {
+            cout << "Index " << indexes[i]->getTableName() << "." << indexes[i]->getColumnName()
+                 << " was dropped because the table changed. Build it again with 15.\n";
+            delete indexes[i];
+        } else {
+            indexes[kept] = indexes[i];
+            kept++;
+        }
+    }
+    for (int i = kept; i < count; i++) {
+        indexes[i] = nullptr;
+    }
+    count = kept;
 }
 
 Table* findTable(Table* tables[], int count, const string& name) {
@@ -270,6 +319,9 @@ int loadTables(Table* tables[], const string& fileName, bool& damaged) {
 
 int main() {
     Table* tables[MAX_TABLES]{};
+    // The indexes live here the same way the tables do, in a fixed array.
+    BPlusTree* indexes[MAX_INDEXES]{};
+    int indexCount{0};
     bool damaged{false};
     int tableCount{loadTables(tables, DATA_FILE, damaged)};
     int checkpoint{0}; // The save number of the file the tables came from.
@@ -334,7 +386,7 @@ int main() {
     int choice{-1};
     while (choice != 0) {
         cout << "\n====================\n";
-        cout << "    IRONDB v0.12\n";
+        cout << "    IRONDB v0.13\n";
         cout << "====================\n";
         if (transaction.isActive()) {
             cout << "[Transaction open: " << transaction.getChangeCount() << " change(s) not committed]\n";
@@ -353,6 +405,10 @@ int main() {
         cout << "12. Crash (test)\n";
         cout << "13. Restore to Time\n";
         cout << "14. Compact History\n";
+        cout << "15. Create Index\n";
+        cout << "16. Find (index)\n";
+        cout << "17. Show Index\n";
+        cout << "18. Speed Test\n";
         cout << "0. Exit" << endl; // force buffer flush
 
         cout << "Enter your choice: ";
@@ -414,6 +470,7 @@ int main() {
                     transaction.recordInsert(table);
                 }
                 finishChange(log, transaction);
+                dropIndexes(indexes, indexCount, table->getName());
                 cout << "Row added.\n";
                 break;
             }
@@ -456,6 +513,7 @@ int main() {
                 table->updateRow(row, values);
                 delete[] values;
                 finishChange(log, transaction);
+                dropIndexes(indexes, indexCount, table->getName());
                 cout << "Row updated.\n";
                 break;
             }
@@ -491,6 +549,7 @@ int main() {
                 }
                 table->deleteRow(row);
                 finishChange(log, transaction);
+                dropIndexes(indexes, indexCount, table->getName());
                 cout << "Row " << row << " deleted. Rows after it moved up one spot.\n";
                 break;
             }
@@ -524,6 +583,8 @@ int main() {
                 cout << "Rolled back " << transaction.getChangeCount() << " change(s).\n";
                 log.logRollback();
                 transaction.rollback(tables, tableCount);
+                // A rollback can undo changes in any table, so no index is trusted.
+                dropIndexes(indexes, indexCount, "");
                 break;
 
             case 11:
@@ -597,6 +658,9 @@ int main() {
                     tables[i] = restored[i];
                 }
                 tableCount = restoredCount;
+                // Every table was replaced, so the old indexes point at tables
+                // that no longer exist.
+                dropIndexes(indexes, indexCount, "");
                 cout << "Restored to point " << point << " (" << tableCount << " table(s)).\n";
                 saveTables(tables, tableCount, log);
                 break;
@@ -639,6 +703,223 @@ int main() {
                 break;
             }
 
+            case 15: {
+                if (indexCount == MAX_INDEXES) {
+                    cout << "Index limit reached.\n";
+                    break;
+                }
+                Table* table{askForTable(tables, tableCount)};
+                if (table == nullptr) {
+                    break;
+                }
+                string column;
+                cout << "Column name: ";
+                cin >> column;
+                if (table->findColumn(column) < 0) {
+                    cout << "No column named " << column << " in " << table->getName() << ".\n";
+                    break;
+                }
+                if (findIndex(indexes, indexCount, table->getName(), column) != nullptr) {
+                    cout << "There is already an index on " << table->getName() << "." << column << ".\n";
+                    break;
+                }
+                indexes[indexCount] = new BPlusTree(table->getName(), column);
+                fillIndex(indexes[indexCount], table);
+                cout << "Built an index on " << table->getName() << "." << column << " over "
+                     << indexes[indexCount]->getEntryCount() << " row(s).\n";
+                if (!indexes[indexCount]->validate()) {
+                    cout << "Warning: the new index did not pass validate().\n";
+                }
+                indexCount++;
+                break;
+            }
+
+            case 16: {
+                Table* table{askForTable(tables, tableCount)};
+                if (table == nullptr) {
+                    break;
+                }
+                string column;
+                cout << "Column name: ";
+                cin >> column;
+                int columnNumber{table->findColumn(column)};
+                if (columnNumber < 0) {
+                    cout << "No column named " << column << " in " << table->getName() << ".\n";
+                    break;
+                }
+                cout << "1. equals\n";
+                cout << "2. between\n";
+                cout << "Pick a search: ";
+                int mode{0};
+                if (!readInt(mode)) {
+                    break;
+                }
+                if (mode != 1 && mode != 2) {
+                    cout << "Invalid search.\n";
+                    break;
+                }
+                // An equals search is just a range with the same value at both
+                // ends, so the rest of the code only has to handle one case.
+                string low;
+                string high;
+                if (mode == 1) {
+                    cout << "Value: ";
+                    cin >> low;
+                    high = low;
+                } else {
+                    cout << "From: ";
+                    cin >> low;
+                    cout << "To: ";
+                    cin >> high;
+                }
+
+                int room{table->getRowCount() + 1};
+                int* found{new int[room]};
+                int count{0};
+                BPlusTree* index{findIndex(indexes, indexCount, table->getName(), column)};
+                if (index != nullptr) {
+                    if (mode == 1) {
+                        count = index->findEqual(low, found, room);
+                    } else {
+                        count = index->findRange(low, high, found, room);
+                    }
+                    cout << "Used the index on " << table->getName() << "." << column
+                         << ". Nodes visited: " << index->getNodesVisited() << ".\n";
+                } else {
+                    // No index, so every single row has to be looked at. This is
+                    // the slow way the database worked before v0.13.
+                    for (int row = 0; row < table->getRowCount(); row++) {
+                        string value{table->getValue(row, columnNumber)};
+                        if (compareKeys(value, low) >= 0 && compareKeys(value, high) <= 0) {
+                            found[count] = row;
+                            count++;
+                        }
+                    }
+                    cout << "There is no index on " << table->getName() << "." << column
+                         << ", so all " << table->getRowCount()
+                         << " row(s) were checked. Build one with 15.\n";
+                }
+
+                if (count == 0) {
+                    cout << "No matching rows.\n";
+                }
+                for (int i = 0; i < count; i++) {
+                    cout << "row " << found[i];
+                    for (int c = 0; c < table->getColumnCount(); c++) {
+                        cout << " | " << table->getValue(found[i], c);
+                    }
+                    cout << "\n";
+                }
+                cout << count << " row(s) found.\n";
+                delete[] found;
+                break;
+            }
+
+            case 17: {
+                if (indexCount == 0) {
+                    cout << "There are no indexes yet. Build one with 15.\n";
+                    break;
+                }
+                for (int i = 0; i < indexCount; i++) {
+                    cout << i + 1 << ". " << indexes[i]->getTableName() << "."
+                         << indexes[i]->getColumnName() << "\n";
+                }
+                cout << "Pick an index (0 to cancel): ";
+                int pick{0};
+                if (!readInt(pick) || pick == 0) {
+                    break;
+                }
+                if (pick < 1 || pick > indexCount) {
+                    cout << "Invalid index.\n";
+                    break;
+                }
+                indexes[pick - 1]->print();
+                cout << "validate(): " << (indexes[pick - 1]->validate() ? "OK" : "FAILED") << "\n";
+                break;
+            }
+
+            case 18: {
+                // A demo of why the index is worth having. The table it uses is
+                // built in memory only: it is never put in tables, the log or
+                // the history, so nothing that gets saved is touched by it.
+                const int SPEED_ROWS{100000};
+                const int SPEED_LOOKUPS{1000};
+                cout << "Building a temporary table of " << SPEED_ROWS
+                     << " rows of random numbers in memory...\n";
+                string speedColumns[1]{"value"};
+                Table* bigTable{new Table("speedtest", speedColumns, 1)};
+                srand(12345); // A fixed seed, so every run uses the same numbers.
+                string* values{new string[SPEED_ROWS]};
+                string oneRow[1];
+                for (int i = 0; i < SPEED_ROWS; i++) {
+                    values[i] = to_string(rand() % SPEED_ROWS);
+                    oneRow[0] = values[i];
+                    bigTable->insertRow(oneRow);
+                }
+                // Both searches look for the same values, or the race would not
+                // be fair.
+                string* targets{new string[SPEED_LOOKUPS]};
+                for (int i = 0; i < SPEED_LOOKUPS; i++) {
+                    targets[i] = values[rand() % SPEED_ROWS];
+                }
+
+                cout << "Building the index...\n";
+                BPlusTree* index{new BPlusTree("speedtest", "value")};
+                chrono::steady_clock::time_point buildStart{chrono::steady_clock::now()};
+                fillIndex(index, bigTable);
+                chrono::steady_clock::time_point buildEnd{chrono::steady_clock::now()};
+
+                cout << "Running " << SPEED_LOOKUPS << " lookups the slow way...\n";
+                int scanHits{0};
+                chrono::steady_clock::time_point scanStart{chrono::steady_clock::now()};
+                for (int i = 0; i < SPEED_LOOKUPS; i++) {
+                    for (int row = 0; row < SPEED_ROWS; row++) {
+                        if (compareKeys(bigTable->getValue(row, 0), targets[i]) == 0) {
+                            scanHits++;
+                        }
+                    }
+                }
+                chrono::steady_clock::time_point scanEnd{chrono::steady_clock::now()};
+
+                cout << "Running the same " << SPEED_LOOKUPS << " lookups with the index...\n";
+                int* found{new int[SPEED_ROWS]};
+                int indexHits{0};
+                long long visited{0};
+                chrono::steady_clock::time_point treeStart{chrono::steady_clock::now()};
+                for (int i = 0; i < SPEED_LOOKUPS; i++) {
+                    indexHits += index->findEqual(targets[i], found, SPEED_ROWS);
+                    visited += index->getNodesVisited();
+                }
+                chrono::steady_clock::time_point treeEnd{chrono::steady_clock::now()};
+
+                long long buildMs{chrono::duration_cast<chrono::milliseconds>(buildEnd - buildStart).count()};
+                long long scanMs{chrono::duration_cast<chrono::milliseconds>(scanEnd - scanStart).count()};
+                long long treeMs{chrono::duration_cast<chrono::milliseconds>(treeEnd - treeStart).count()};
+                cout << "\n";
+                cout << "Rows: " << SPEED_ROWS << "   Lookups: " << SPEED_LOOKUPS << "\n";
+                cout << "Building the index took " << buildMs << " ms (once).\n";
+                cout << "Full scan: " << scanMs << " ms, " << scanHits << " row(s) found.\n";
+                cout << "B+ tree:   " << treeMs << " ms, " << indexHits << " row(s) found.\n";
+                cout << "A full scan reads all " << SPEED_ROWS << " rows every single time.\n";
+                cout << "The index visited " << visited / SPEED_LOOKUPS << " node(s) per lookup on average.\n";
+                // Both searches have to agree, or one of them is wrong and the
+                // times mean nothing.
+                if (scanHits != indexHits) {
+                    cout << "Warning: the two searches did not find the same rows.\n";
+                }
+                if (!index->validate()) {
+                    cout << "Warning: the index did not pass validate().\n";
+                }
+
+                delete[] found;
+                delete[] targets;
+                delete[] values;
+                delete index;
+                delete bigTable;
+                cout << "The temporary table and its index were deleted.\n";
+                break;
+            }
+
             case 0:
                 cout << "Exiting IronDB.\n";
                 break;
@@ -660,6 +941,9 @@ int main() {
     // Save before quitting so nothing is lost. This also empties the log.
     saveTables(tables, tableCount, log);
 
+    for (int i = 0; i < indexCount; i++) {
+        delete indexes[i];
+    }
     for (int i = 0; i < tableCount; i++) {
         delete tables[i];
     }
